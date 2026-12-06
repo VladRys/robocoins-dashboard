@@ -1,4 +1,5 @@
 import hmac
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app.api.dependencies import (
@@ -39,6 +40,9 @@ from app.services.google_oauth import GoogleOAuthError, GoogleOAuthService
 from app.services.student import StudentService
 from app.services.users import UserService
 from app.services.telegram_link import TelegramLinkService
+
+
+logger = logging.getLogger(__name__)
 
 
 auth_router = APIRouter(
@@ -218,6 +222,10 @@ async def google_oauth_callback(
     if error is not None:
         return _google_result_response(response, GoogleOAuthStatus.CANCELLED)
     if not code:
+        logger.warning(
+            "Google OAuth callback did not include an authorization code",
+            extra={"event": "auth.google.authorization_code_missing"},
+        )
         return _google_result_response(response, GoogleOAuthStatus.VERIFICATION_FAILED)
 
     try:
@@ -227,6 +235,10 @@ async def google_oauth_callback(
             pending.nonce,
         )
     except GoogleOAuthError:
+        logger.exception(
+            "Google OAuth verification failed",
+            extra={"event": "auth.google.verification_failed"},
+        )
         return _google_result_response(response, GoogleOAuthStatus.VERIFICATION_FAILED)
 
     if pending.flow == GoogleOAuthFlow.LINK and pending.user_id is not None:
