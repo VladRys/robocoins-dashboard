@@ -62,7 +62,7 @@ class BalanceService:
     async def change_balance(
         self, student_id: int, change: BalanceChangeRequest
     ) -> tuple[float, BalanceTransaction]:
-        signed_amount = sum(reason.balance_delta for reason in change.reason)
+        signed_amount = sum(reason.balance_delta for reason in change.reason) + float(change.custom_amount or 0)
         operation = "deposit" if signed_amount > 0 else "deduct"
         amount = abs(signed_amount)
         balance = await self.student_repository.change_balance(
@@ -76,7 +76,8 @@ class BalanceService:
             student_id=student_id,
             operation=operation,
             amount=amount,
-            reason=[reason.value for reason in change.reason],
+            reason=[reason.value for reason in change.reason]
+            + ([change.custom_reason] if change.custom_reason else []),
         )
         await self.transaction_repository.create(transaction)
         await self._award_coin_earning_achievements(student_id)
