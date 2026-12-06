@@ -8,7 +8,6 @@ from app.core.config import Config as cfg
 engine = create_async_engine(
     cfg.DATABASE_URL,
     pool_pre_ping=True,
-    connect_args = {"timeout": 10, "command_timeout": 5}
 )
 
 SessionLocal = async_sessionmaker(
