@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
@@ -228,6 +229,73 @@ def test_google_callback_rejects_state_from_another_browser():
         assert response.headers["location"].endswith("?google=invalid_state")
         google_oauth.consume_state.assert_not_awaited()
         google_oauth.exchange_code.assert_not_awaited()
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_location"),
+    [
+        ("teacher", "https://robocoins.tech/group"),
+        ("student", "https://robocoins.tech"),
+    ],
+)
+def test_google_login_redirects_to_frontend_for_role(role, expected_location):
+    async def run_test():
+        app = FastAPI()
+        app.include_router(auth_router)
+        request = Request(
+            {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "https",
+                "path": "/auth/google/callback",
+                "raw_path": b"/auth/google/callback",
+                "query_string": b"",
+                "headers": [(b"cookie", b"google_oauth_state=state")],
+                "client": ("127.0.0.1", 12345),
+                "server": ("api.robocoins.tech", 443),
+                "app": app,
+            }
+        )
+        google_oauth = AsyncMock()
+        google_oauth.consume_state.return_value = PendingGoogleOAuth(
+            flow="login",
+            user_id=None,
+            nonce="nonce",
+            code_verifier="verifier",
+        )
+        google_oauth.exchange_code.return_value = GoogleIdentity(
+            sub="linked-sub",
+            email="user@gmail.com",
+        )
+        user_service = AsyncMock()
+        user_service.get_user_by_google_sub.return_value = SimpleNamespace(
+            id=7,
+            name="User",
+            role=role,
+        )
+        session_service = AsyncMock()
+        session_service.create_session.return_value = "session-token"
+
+        response = await google_oauth_callback(
+            request=request,
+            code="authorization-code",
+            state="state",
+            google_oauth=google_oauth,
+            user_service=user_service,
+            student_service=AsyncMock(),
+            session_service=session_service,
+        )
+
+        assert response.status_code == 303
+        assert response.headers["location"] == expected_location
+        assert any(
+            name.lower() == b"set-cookie" and b"session_token=session-token" in value
+            for name, value in response.raw_headers
+        )
 
     asyncio.run(run_test())
 

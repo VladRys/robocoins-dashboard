@@ -1,6 +1,9 @@
 import hmac
 import logging
+from urllib.parse import urlencode
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.api.dependencies import (
     get_authenticated_user,
@@ -25,7 +28,6 @@ from app.schemas.auth import (
     AdminProfileResponse,
     GoogleAuthorizationResponse,
     GoogleLinkStatusResponse,
-    GoogleOAuthCallbackResponse,
     GoogleOAuthStatusesResponse,
     StudentCredentialsResponse,
     UserLogoutResponse,
@@ -83,12 +85,31 @@ def _set_google_state_cookie(
 
 
 def _google_result_response(
-    response: Response,
+    request: Request,
     result: GoogleOAuthStatus,
-) -> GoogleOAuthCallbackResponse:
+    user: dict[str, int | str] | None = None,
+) -> Response:
+    if "application/json" in request.headers.get("accept", "").lower():
+        content: dict[str, object] = {"status": result.value}
+        if user is not None:
+            content["user"] = user
+        response: Response = JSONResponse(content=content)
+    else:
+        if result == GoogleOAuthStatus.LOGIN:
+            path = (
+                "/group"
+                if user and user.get("role") == UserRole.TEACHER.value
+                else ""
+            )
+            target = f"https://robocoins.tech{path}"
+        else:
+            query = urlencode({"google": result.value})
+            target = f"https://robocoins.tech/?{query}"
+        response = RedirectResponse(target, status_code=303)
+
     response.headers["Cache-Control"] = "no-store"
     response.delete_cookie("google_oauth_state", path="/")
-    return GoogleOAuthCallbackResponse(status=result)
+    return response
 
 
 @auth_router.get(
@@ -191,11 +212,9 @@ async def get_google_oauth_statuses() -> GoogleOAuthStatusesResponse:
 
 @auth_router.get(
     "/google/callback",
-    response_model=GoogleOAuthCallbackResponse,
     include_in_schema=False,
 )
 async def google_oauth_callback(
-    response: Response,
     request: Request,
     code: str | None = None,
     state: str | None = None,
@@ -204,7 +223,7 @@ async def google_oauth_callback(
     user_service: UserService = Depends(get_user_service),
     student_service: StudentService = Depends(get_student_service),
     session_service: SessionService = Depends(get_session_service),
-) -> GoogleOAuthCallbackResponse:
+) -> Response:
     state_cookie = request.cookies.get("google_oauth_state")
     if (
         not state
@@ -214,19 +233,19 @@ async def google_oauth_callback(
         or not state_cookie.isascii()
         or not hmac.compare_digest(state, state_cookie)
     ):
-        return _google_result_response(response, GoogleOAuthStatus.INVALID_STATE)
+        return _google_result_response(request, GoogleOAuthStatus.INVALID_STATE)
 
     pending = await google_oauth.consume_state(state)
     if pending is None:
-        return _google_result_response(response, GoogleOAuthStatus.INVALID_STATE)
+        return _google_result_response(request, GoogleOAuthStatus.INVALID_STATE)
     if error is not None:
-        return _google_result_response(response, GoogleOAuthStatus.CANCELLED)
+        return _google_result_response(request, GoogleOAuthStatus.CANCELLED)
     if not code:
         logger.warning(
             "Google OAuth callback did not include an authorization code",
             extra={"event": "auth.google.authorization_code_missing"},
         )
-        return _google_result_response(response, GoogleOAuthStatus.VERIFICATION_FAILED)
+        return _google_result_response(request, GoogleOAuthStatus.VERIFICATION_FAILED)
 
     try:
         identity = await google_oauth.exchange_code(
@@ -239,7 +258,7 @@ async def google_oauth_callback(
             "Google OAuth verification failed",
             extra={"event": "auth.google.verification_failed"},
         )
-        return _google_result_response(response, GoogleOAuthStatus.VERIFICATION_FAILED)
+        return _google_result_response(request, GoogleOAuthStatus.VERIFICATION_FAILED)
 
     if pending.flow == GoogleOAuthFlow.LINK and pending.user_id is not None:
         token = request.cookies.get("session_token")
@@ -253,7 +272,7 @@ async def google_oauth_callback(
             or session.is_expired()
             or session.user_id != pending.user_id
         ):
-            return _google_result_response(response, GoogleOAuthStatus.SESSION_EXPIRED)
+            return _google_result_response(request, GoogleOAuthStatus.SESSION_EXPIRED)
         try:
             await user_service.link_google_account(
                 pending.user_id,
@@ -261,29 +280,33 @@ async def google_oauth_callback(
                 identity.email,
             )
         except GoogleAccountAlreadyLinkedError:
-            return _google_result_response(response, GoogleOAuthStatus.ALREADY_LINKED)
-        return _google_result_response(response, GoogleOAuthStatus.LINKED)
+            return _google_result_response(request, GoogleOAuthStatus.ALREADY_LINKED)
+        return _google_result_response(request, GoogleOAuthStatus.LINKED)
 
     if pending.flow != GoogleOAuthFlow.LOGIN or pending.user_id is not None:
-        return _google_result_response(response, GoogleOAuthStatus.INVALID_STATE)
+        return _google_result_response(request, GoogleOAuthStatus.INVALID_STATE)
 
     user = await user_service.get_user_by_google_sub(identity.sub)
     if user is None:
-        return _google_result_response(response, GoogleOAuthStatus.NOT_LINKED)
+        return _google_result_response(request, GoogleOAuthStatus.NOT_LINKED)
     if user.role == UserRole.STUDENT.value:
         student = await student_service.get_student_by_id(user.id)
         if student is None:
-            return _google_result_response(response, GoogleOAuthStatus.PROFILE_MISSING)
+            return _google_result_response(request, GoogleOAuthStatus.PROFILE_MISSING)
 
     student_id = user.id if user.role == UserRole.STUDENT.value else None
     session_token = await session_service.create_session(user.id, student_id)
-    response.headers["Cache-Control"] = "no-store"
-    response.delete_cookie("google_oauth_state", path="/")
-    result = GoogleOAuthCallbackResponse(
-        status=GoogleOAuthStatus.LOGIN,
-        user={"id": user.id, "user_id": user.id, "name": user.name, "role": user.role},
+    result = _google_result_response(
+        request,
+        GoogleOAuthStatus.LOGIN,
+        user={
+            "id": user.id,
+            "user_id": user.id,
+            "name": user.name,
+            "role": user.role,
+        },
     )
-    _set_session_cookie(response, request, session_token)
+    _set_session_cookie(result, request, session_token)
     return result
 
 @auth_router.get("/me/credentials", response_model=StudentCredentialsResponse)
