@@ -97,6 +97,11 @@
     <section id="dashboard" hidden>
       <div class="grid">
         <section class="panel">
+          <div class="panel-head"><h2>Открытая регистрация</h2><p id="registration-state">Загружаю настройку…</p></div>
+          <button id="registration-toggle" class="button" type="button" disabled>Изменить настройку</button>
+          <p id="registration-status" class="status" role="status" aria-live="polite"></p>
+        </section>
+        <section class="panel">
           <div class="panel-head"><h2>Регистрация учителя</h2><p>Код доступа показывается после создания — передайте его учителю.</p></div>
           <form id="teacher-form">
             <label for="teacher-name">Имя учителя</label><input id="teacher-name" maxlength="200" required>
@@ -355,6 +360,29 @@
         } catch (error) { status('data-status', error.message, 'error'); }
         finally { $('refresh-button').disabled = false; }
       }
+      async function loadRegistrationSetting() {
+        $('registration-toggle').disabled = true;
+        try {
+          const data = await request('/admin/settings/open-registration');
+          $('registration-toggle').dataset.open = String(data.open);
+          $('registration-state').textContent = data.open ? 'Регистрация открыта для всех.' : 'Регистрация закрыта: учеников могут создавать только учителя.';
+          $('registration-toggle').textContent = data.open ? 'Закрыть регистрацию' : 'Открыть регистрацию';
+          $('registration-toggle').disabled = false;
+        } catch (error) { status('registration-status', error.message, 'error'); }
+      }
+      async function toggleRegistration() {
+        const open = $('registration-toggle').dataset.open !== 'true';
+        $('registration-toggle').disabled = true;
+        status('registration-status', 'Сохраняю настройку…');
+        try {
+          const data = await request('/admin/settings/open-registration', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ open }) });
+          $('registration-toggle').dataset.open = String(data.open);
+          $('registration-state').textContent = data.open ? 'Регистрация открыта для всех.' : 'Регистрация закрыта: учеников могут создавать только учителя.';
+          $('registration-toggle').textContent = data.open ? 'Закрыть регистрацию' : 'Открыть регистрацию';
+          status('registration-status', 'Настройка сохранена.', 'success');
+        } catch (error) { status('registration-status', error.message, 'error'); }
+        finally { $('registration-toggle').disabled = false; }
+      }
       async function loadLeaderboard() {
         const limit = Number($('leaderboard-limit').value);
         $('leaderboard-refresh').disabled = true;
@@ -384,6 +412,7 @@
         $('user-name').textContent = `Администратор: ${user.name}`;
         $('login-card').hidden = true; $('dashboard').hidden = false; $('logout-button').hidden = false; $('account-settings-link').hidden = false;
         loadData();
+        loadRegistrationSetting();
         loadLeaderboard();
       }
       async function submitForm(formId, buttonSelector, statusId, action) {
@@ -410,6 +439,7 @@
         catch (error) { status('data-status', error.message, 'error'); }
       });
       $('refresh-button').addEventListener('click', loadData);
+      $('registration-toggle').addEventListener('click', toggleRegistration);
       $('leaderboard-refresh').addEventListener('click', loadLeaderboard);
       $('leaderboard-limit').addEventListener('change', () => { state.leaderboardOffset = 0; loadLeaderboard(); });
       $('leaderboard-prev').addEventListener('click', () => { state.leaderboardOffset = Math.max(0, state.leaderboardOffset - Number($('leaderboard-limit').value)); loadLeaderboard(); });

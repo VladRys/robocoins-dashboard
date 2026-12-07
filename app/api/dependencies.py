@@ -5,6 +5,7 @@ from app.core.database import get_db
 from app.core.enums import AuthorizationAction, HttpErrorMessage
 from app.models.user import User
 from app.repositories.achievement import AchievementRepository
+from app.repositories.app_setting import AppSettingRepository
 from app.repositories.course import CourseRepository
 from app.repositories.daily_task import DailyTaskRepository
 from app.repositories.group import GroupRepository
@@ -31,10 +32,17 @@ from app.services.student import StudentService
 from app.services.student_achievement import StudentAchievementService
 from app.services.users import UserService
 from app.services.telegram_link import TelegramLinkService
+from app.services.registration import RegistrationService
 
 
 def get_user_service(db: AsyncSession = Depends(get_db)) -> UserService:
     return UserService(UserRepository(db))
+
+
+def get_registration_service(
+    db: AsyncSession = Depends(get_db),
+) -> RegistrationService:
+    return RegistrationService(AppSettingRepository(db))
 
 
 def get_telegram_link_service(
@@ -128,6 +136,21 @@ async def get_authenticated_user(
     if user is None:
         raise HTTPException(status_code=401, detail=HttpErrorMessage.USER_NOT_FOUND)
     return user
+
+
+async def get_optional_authenticated_user(
+    request: Request,
+    session_service: SessionService = Depends(get_session_service),
+    user_service: UserService = Depends(get_user_service),
+) -> User | None:
+    """Return the current user when a valid session cookie is present."""
+    token = request.cookies.get("session_token")
+    if not token:
+        return None
+    session = await session_service.get_session_by_token(token)
+    if session is None or session.is_expired():
+        return None
+    return await user_service.get_user_by_id(session.user_id)
 
 
 async def get_authorization_service(

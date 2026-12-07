@@ -63,6 +63,13 @@ def resolve_admin_password() -> tuple[str, bool]:
         return configured_password, False
     return secrets.token_urlsafe(9), True
 
+
+def resolve_open_registration() -> bool:
+    value = os.getenv("OPEN_REGISTRATION", "false").strip().lower()
+    if value not in {"true", "false"}:
+        raise ValueError("OPEN_REGISTRATION must be 'true' or 'false'")
+    return value == "true"
+
 def prod_cors_origins() -> list[str]:
     origins: list[str] = []
     for configured_origin in os.getenv("PROD_CORS_ORIGINS", "").split(","):
@@ -124,3 +131,4 @@ class Config:
     DAILY_TASK_REWARD = 0.1
     BOT_TOKEN = os.getenv("BOT_TOKEN") or ""
     BOT_USERNAME = os.getenv("BOT_USERNAME", "").lstrip("@").strip()
+    OPEN_REGISTRATION = resolve_open_registration()

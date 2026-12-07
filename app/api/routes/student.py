@@ -3,12 +3,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from app.api.dependencies import (
     get_authenticated_user,
     get_authenticated_teacher,
+    get_optional_authenticated_user,
     get_authorization_service,
     get_reward_service,
     get_student_achievement_service,
     get_transaction_repository,
     get_streak_service,
     get_student_service,
+    get_registration_service,
 )
 from app.api.errors import validation_error_message
 from app.core.enums import AuthorizationAction, HttpErrorMessage, StatusEnum
@@ -38,6 +40,7 @@ from app.services.student import StudentService
 from app.services.student_achievement import StudentAchievementService
 from app.repositories.transaction import TransactionRepository
 from app.services.streak import StreakService
+from app.services.registration import RegistrationService
 from app.schemas.streak import StreakResponse, LongestStreakResponse, StreakDaysUpdate
 
 student_router = APIRouter(
@@ -270,9 +273,20 @@ async def get_balance_leaderboard_rank(
 async def create_student(
     student: StudentCreateRequest,
     service: StudentService = Depends(get_student_service),
+    _user: User | None = Depends(get_optional_authenticated_user),
+    authorization: AuthorizationService = Depends(get_authorization_service),
+    registration_service: RegistrationService = Depends(get_registration_service),
 ) -> StudentResponse:
+    """Create a new student. If the user is not authenticated teacher then, open registration must be enabled."""
     try:
+        if not await registration_service.is_open():
+            if _user is None:
+                raise HTTPException(status_code=403, detail=HttpErrorMessage.OPEN_REGISTRATION_DISABLED)
+            if not await authorization.is_allowed(AuthorizationAction.TEACHER_OPERATION, _user):
+                raise HTTPException(status_code=403, detail=HttpErrorMessage.ONLY_TEACHERS_CAN_MODIFY)
+            
         new_student = await service.create_student(student)
+        
     except ValueError as error:
         raise HTTPException(
             status_code=404,

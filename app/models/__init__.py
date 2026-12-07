@@ -1,6 +1,7 @@
 """Import all ORM models so SQLAlchemy can resolve string relationships."""
 
 from app.models.achievement import Achievement, StudentAchievement
+from app.models.app_setting import AppSetting
 from app.models.course import Course
 from app.models.daily_task import CourseDailyTask, DailyTask, DailyTaskQuestion, StudentDailyTask
 from app.models.google_oauth_state import GoogleOAuthState
@@ -16,6 +17,7 @@ from app.models.user import User
 
 __all__ = [
     "Achievement",
+    "AppSetting",
     "BalanceTransaction",
     "Course",
     "CourseDailyTask",

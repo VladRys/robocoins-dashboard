@@ -35,6 +35,7 @@ class HttpErrorMessage(str, Enum):
     FORBIDDEN = "Forbidden"
     REWARD_NOT_FOUND = "Reward not found"
     CHANGE_STUDENT_GOAL = "Only student's teacher or admin can change student's goal"
+    OPEN_REGISTRATION_DISABLED = "Open registration is disabled. Please contact a teacher to create an account."
 
 
 class StatusEnum(str, Enum):
