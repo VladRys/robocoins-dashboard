@@ -110,6 +110,7 @@ class BalanceChangeReasons(StrEnum):
     DISCIPLINE_BREAKDOWN = "discipline_breakdown"
     MIDDLE_LEVEL_VIOLATION = "middle_level_violation"
     SERIOUS_VIOLATION = "serious_violation"
+    REWARD_PURCHASE = "reward_purchase"
 
     @property
     def type(self) -> BalanceChangeType:
@@ -131,6 +132,7 @@ class BalanceChangeReasons(StrEnum):
             BalanceChangeReasons.DISCIPLINE_BREAKDOWN: -1.0,
             BalanceChangeReasons.MIDDLE_LEVEL_VIOLATION: -2.0,
             BalanceChangeReasons.SERIOUS_VIOLATION: -3.0,
+            BalanceChangeReasons.REWARD_PURCHASE: 0.0,
         }[self]
 
 class TaskType(StrEnum):
@@ -148,3 +150,7 @@ class AchievementCategory(StrEnum):
     COINS_EARNING = "coins_earning"
     DAILY_TASK_STREAK = "daily_task_streak"
     DAILY_TASK_COMPLETION = "daily_task_completion"
+
+class PurchasedRewardStatus(StrEnum):
+    PURCHASED = "purchased"
+    WAITING_FOR_ACTIVATION = "waiting_for_activation"

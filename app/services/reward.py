@@ -1,8 +1,12 @@
 from dataclasses import dataclass
 
-from app.models.reward import Reward
-from app.core.enums import CourseCategory
+from app.models.reward import Reward, StudentPurchasedReward
+from app.core.enums import CourseCategory, BalanceChangeReasons, RewardType, PurchasedRewardStatus
+from app.models.student import Student
 from app.repositories.reward import RewardRepository
+from app.schemas.balance import BalanceChangeRequest
+
+from app.services.balance import BalanceService
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,11 @@ class RewardService:
 
     async def get_rewards_for_student(self, student_id: int) -> list[Reward]:
         return await self.repository.get_rewards_for_student(student_id)
+
+    async def get_student_purchases(
+        self, student_id: int
+    ) -> list[tuple[StudentPurchasedReward, Reward]]:
+        return await self.repository.get_student_purchases(student_id)
 
     async def get_student_reward_progress(
         self,
@@ -79,3 +88,21 @@ class RewardService:
             ),
         )
 
+    async def buy_reward(self, user: Student, reward: Reward, balance_service: BalanceService) -> bool:
+        if user.balance < reward.price:
+            return False
+
+        await balance_service.change_balance(
+            student_id=user.id,
+            change=BalanceChangeRequest(
+                reason=[BalanceChangeReasons.REWARD_PURCHASE],
+                custom_amount=-reward.price,
+                custom_reason=f"Purchased reward: {reward.name}",
+            ),
+        )
+        
+        # --- "reward" type using for non physical rewards ---
+        status = PurchasedRewardStatus.PURCHASED if reward.type == RewardType.REWARD else PurchasedRewardStatus.WAITING_FOR_ACTIVATION
+        
+        await self.repository.record_reward_purchase(user.id, reward.id, status=status)
+        return True

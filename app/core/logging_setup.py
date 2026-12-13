@@ -21,6 +21,9 @@ class JsonLogFormatter(logging.Formatter):
         "duration_ms",
         "mode",
         "error_type",
+        "database_error",
+        "database_error_args",
+        "database_sqlstate",
         "stack_trace",
     )
 

@@ -83,6 +83,11 @@
       <div id="reward-list" aria-live="polite"></div>
       <p id="catalog-status" class="status" role="status" aria-live="polite"></p>
 
+      <h2 style="margin-top:24px">Мои покупки</h2>
+      <button id="refresh-purchases" type="button">Обновить покупки</button>
+      <div id="purchase-list" aria-live="polite"></div>
+      <p id="purchase-status" class="status" role="status" aria-live="polite"></p>
+
       <h2 style="margin-top:24px">Добавить награду</h2>
       <form id="create-reward-form">
         <label for="reward-name">Название</label>
@@ -160,6 +165,10 @@
       $('catalog-status').textContent = message;
       $('catalog-status').classList.toggle('error', error);
     }
+    function setPurchaseStatus(message, error = false) {
+      $('purchase-status').textContent = message;
+      $('purchase-status').classList.toggle('error', error);
+    }
     function setCreateStatus(message, error = false) {
       $('create-status').textContent = message;
       $('create-status').classList.toggle('error', error);
@@ -172,6 +181,11 @@
       $('identity').textContent = user ? `Вошли: ${user.name} · ${user.role === 'teacher' ? 'учитель' : 'ученик'} (ID ${user.id})` : 'Войдите по коду доступа, чтобы загрузить прогресс.';
       if (user?.role === 'student') $('student-id').value = user.id;
       if (user) loadRewards().catch((error) => setCatalogStatus(error.message, true));
+      if (user?.role === 'student') loadPurchases().catch((error) => setPurchaseStatus(error.message, true));
+      else {
+        $('purchase-list').replaceChildren();
+        setPurchaseStatus('Войдите как ученик, чтобы увидеть покупки.');
+      }
     }
     async function loadRewards() {
       if (!currentUser) throw new Error('Сначала войдите по коду доступа.');
@@ -197,11 +211,66 @@
         const typeLabel = reward.type === 'privilege' ? 'Привилегия' : 'Награда';
         const scope = reward.type === 'privilege' ? 'Все курсы' : categoryLabel(reward.course_category);
         meta.textContent = `${typeLabel} · ${reward.price} монет · ${scope}`;
-        item.append(name, description, meta);
+        const buyButton = document.createElement('button');
+        buyButton.type = 'button';
+        buyButton.textContent = 'Купить';
+        buyButton.disabled = !currentUser || currentUser.role !== 'student';
+        buyButton.addEventListener('click', async () => {
+          const studentId = currentUser?.role === 'student' ? currentUser.id : Number($('student-id').value);
+          if (!Number.isInteger(studentId) || studentId < 1) {
+            setCatalogStatus('Войдите как ученик или укажите ID ученика.', true);
+            return;
+          }
+          buyButton.disabled = true;
+          try {
+            const result = await request('/rewards/buy', {
+              method:'POST',
+              headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({reward_id:reward.id, student_id:studentId}),
+            });
+            setCatalogStatus(`Покупка совершена: ${result.reward.name}.`);
+            $('student-id').value = studentId;
+            await loadPurchases();
+            await loadProgress();
+          } catch (error) {
+            setCatalogStatus(error.message, true);
+          } finally {
+            buyButton.disabled = false;
+          }
+        });
+        item.append(name, description, meta, buyButton);
         list.append(item);
       }
       setCatalogStatus(`Найдено наград: ${rewards.length}.`);
     }
+    async function loadPurchases() {
+      if (!currentUser || currentUser.role !== 'student') {
+        $('purchase-list').replaceChildren();
+        setPurchaseStatus('Войдите как ученик, чтобы увидеть покупки.', true);
+        return;
+      }
+      setPurchaseStatus('Загружаю покупки…');
+      const purchases = await request('/rewards/purchases');
+      const list = $('purchase-list');
+      list.replaceChildren();
+      if (!purchases.length) {
+        setPurchaseStatus('Покупок пока нет.');
+        return;
+      }
+      for (const purchase of purchases) {
+        const item = document.createElement('article');
+        item.className = 'reward-item';
+        const name = document.createElement('strong');
+        name.textContent = `#${purchase.id} · ${purchase.reward_name}`;
+        const details = document.createElement('p');
+        const statusLabel = purchase.status === 'waiting_for_activation' ? 'Ожидает активации' : 'Куплена';
+        details.textContent = `${purchase.price} монет · Статус: ${statusLabel}`;
+        item.append(name, details);
+        list.append(item);
+      }
+      setPurchaseStatus(`Покупок: ${purchases.length}.`);
+    }
+
     async function loadProgress() {
       if (!currentUser) throw new Error('Сначала войдите по коду доступа.');
       const id = Number($('student-id').value);
@@ -237,6 +306,7 @@
     });
     $('catalog-category').addEventListener('change', () => loadRewards().catch((error) => setCatalogStatus(error.message, true)));
     $('refresh-rewards').addEventListener('click', () => loadRewards().catch((error) => setCatalogStatus(error.message, true)));
+    $('refresh-purchases').addEventListener('click', () => loadPurchases().catch((error) => setPurchaseStatus(error.message, true)));
     $('reward-type').addEventListener('change', () => {
       const isPrivilege = $('reward-type').value === 'privilege';
       $('reward-category-field').hidden = isPrivilege;

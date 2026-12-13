@@ -141,11 +141,13 @@ async def cancel_student_transaction(
     )
 
 @coins_ext_router.get("/balanceChangeReasons")
-async def get_balance_change_reasons(
-    _user: User = Depends(get_authenticated_user),
-) -> BalanceChangeReasonsResponse:
+async def get_balance_change_reasons() -> BalanceChangeReasonsResponse:
     return BalanceChangeReasonsResponse(
-        reasons=[{"reason": reason, "type": reason.type} for reason in BalanceChangeReasons],
+        reasons=[
+            {"reason": reason, "type": reason.type}
+            for reason in BalanceChangeReasons
+            if reason != BalanceChangeReasons.REWARD_PURCHASE
+        ],
     )
 
 @coins_router.get(

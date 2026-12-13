@@ -91,11 +91,32 @@ async def log_http_requests(request, call_next):
         response = await call_next(request)
     except Exception as error:
         duration_ms = round((perf_counter() - started_at) * 1000, 2)
+        database_error = getattr(error, "orig", None)
+        database_diagnostic = getattr(database_error, "diag", None)
+        error_details = {}
+        primary_message = getattr(database_diagnostic, "message_primary", None)
+        if not primary_message and database_error is not None:
+            # DBAPI exceptions usually stringify to the server's error message,
+            # without SQLAlchemy's SQL statement or bound parameters.
+            primary_message = str(database_error).splitlines()[0]
+        if primary_message:
+            error_details["database_error"] = primary_message
+        elif database_error is not None:
+            error_details["database_error"] = repr(database_error)
+            error_details["database_error_args"] = repr(
+                getattr(database_error, "args", ())
+            )
+        else:
+            error_details["database_error"] = repr(error)
+        sqlstate = getattr(database_error, "sqlstate", None)
+        if sqlstate:
+            error_details["database_sqlstate"] = sqlstate
         logger.error(
             "Unhandled request error",
             exc_info=not IS_PRODUCTION,
             extra={
                 **log_fields,
+                **error_details,
                 "status_code": 500,
                 "duration_ms": duration_ms,
                 "error_type": type(error).__name__,

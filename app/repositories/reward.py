@@ -1,8 +1,8 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import or_, select
 
-from app.models.reward import Reward
-from app.core.enums import CourseCategory
+from app.models.reward import Reward, StudentPurchasedReward
+from app.core.enums import CourseCategory, PurchasedRewardStatus
 
 class RewardRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -66,3 +66,18 @@ class RewardRepository:
         )
         return list(rewards.scalars().all())
     
+    async def record_reward_purchase(self, student_id: int, reward_id: int, status: PurchasedRewardStatus = PurchasedRewardStatus.PURCHASED) -> None:
+        student_reward = StudentPurchasedReward(student_id=student_id, reward_id=reward_id, status=status.value)
+        self.session.add(student_reward)
+        await self.session.commit()
+
+    async def get_student_purchases(
+        self, student_id: int
+    ) -> list[tuple[StudentPurchasedReward, Reward]]:
+        result = await self.session.execute(
+            select(StudentPurchasedReward, Reward)
+            .join(Reward, Reward.id == StudentPurchasedReward.reward_id)
+            .where(StudentPurchasedReward.student_id == student_id)
+            .order_by(StudentPurchasedReward.id.desc())
+        )
+        return list(result.all())

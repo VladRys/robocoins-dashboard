@@ -13,7 +13,7 @@ class BalanceResponse(APIResponse):
 
 class BalanceChangeRequest(BaseModel):
     reason: list[BalanceChangeReasons] = Field(default_factory=list)
-    custom_amount: Decimal | None = Field(default=None, ge=Decimal("0.1"), le=Decimal("2.0"), max_digits=2, decimal_places=1)
+    custom_amount: Decimal | None = Field(default=None, ge=Decimal("-1000000"), le=Decimal("2.0"), max_digits=9, decimal_places=1)
     custom_reason: str | None = Field(default=None, min_length=1, max_length=200)
 
     @field_validator("reason")
@@ -34,8 +34,17 @@ class BalanceChangeRequest(BaseModel):
             self.custom_reason = self.custom_reason.strip()
             if not self.custom_reason:
                 raise ValueError("Custom reason cannot be blank")
+        is_reward_purchase = BalanceChangeReasons.REWARD_PURCHASE in self.reason
+        if self.custom_amount is not None and self.custom_amount < 0 and not is_reward_purchase:
+            raise ValueError("Negative custom amounts are reserved for reward purchases")
+        if is_reward_purchase and (
+            self.reason != [BalanceChangeReasons.REWARD_PURCHASE]
+            or self.custom_amount is None
+            or self.custom_amount >= 0
+        ):
+            raise ValueError("Reward purchases require a negative custom amount")
         total = sum(reason.balance_delta for reason in self.reason) + float(self.custom_amount or 0)
-        if total > 3:
+        if total > 3 and BalanceChangeReasons.REWARD_PURCHASE not in self.reason:
             raise ValueError("Total reward per lesson cannot exceed 3 coins")
         if total == 0:
             raise ValueError("Selected reasons must change the balance")
