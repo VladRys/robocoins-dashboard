@@ -154,7 +154,7 @@
     const isLocal = ['localhost', '127.0.0.1', '::1'].includes(location.hostname);
     const apiBase = isLocal
       ? (location.port === '8000' ? '' : `${location.protocol}//${location.hostname}:8000`)
-      : '/api';
+      : '';
     const $ = (id) => document.getElementById(id);
     let currentUser = null;
     let currentTask = null;
@@ -188,6 +188,11 @@
       const element = $(id);
       element.textContent = message;
       element.className = `status${kind ? ` ${kind}` : ''}`;
+    }
+
+    function formatCoins(value) {
+      const rounded = Math.round((Number(value) + Number.EPSILON) * 10) / 10;
+      return new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 1 }).format(rounded);
     }
 
     function setUser(user) {
@@ -400,10 +405,12 @@
             ? 'Следующее задание'
             : 'Завершить тестирование';
         } else {
+          const reward = formatCoins(result.reward);
+          const balance = formatCoins(result.balance);
           setStatus(
             'task-status',
             result.correct
-              ? `Верно! Начислено ${result.reward} 🪙. Баланс: ${result.balance} 🪙.`
+              ? `Верно! Начислено ${reward} 🪙. Баланс: ${balance} 🪙.`
               : 'Ответ неверный. Попытка использована; правильный ответ не раскрывается.',
             result.correct ? 'success' : 'error',
           );

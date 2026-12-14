@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from app.core.enums import CourseCategory, RewardType
+from app.core.enums import CourseCategory, PurchasedRewardStatus, RewardType
 from app.schemas.base import APIResponse
 
 class RewardResponse(BaseModel):
@@ -32,6 +32,22 @@ class RewardCreationResponse(APIResponse):
 
 class RewardProgressResponse(APIResponse):
     balance: float
-    reward: RewardResponse | None
+    current_goal: RewardResponse | None
     coins_remaining: float | None
     progress_percent: float | None
+
+class RewardBuyResponse(APIResponse):
+    reward: RewardResponse
+    message: str
+
+
+class StudentPurchasedRewardResponse(BaseModel):
+    id: int
+    reward_id: int
+    reward_name: str
+    price: int
+    status: PurchasedRewardStatus
+    
+class RewardBuyRequest(BaseModel):
+    reward_id: int
+    student_id: int

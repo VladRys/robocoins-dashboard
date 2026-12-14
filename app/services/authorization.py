@@ -27,6 +27,10 @@ class OwnStudentResourcePolicy:
             and user.id == subject_id
         )
 
+class EveryonePolicy:
+    async def allows(self, user: User, subject_id: int | None) -> bool:
+        return True
+    
 
 class TeacherStudentGroupPolicy:
     def __init__(self, student_service: StudentService) -> None:
@@ -82,9 +86,15 @@ class AuthorizationService:
         )
         self._policies: dict[AuthorizationAction, AuthorizationPolicy] = {
             AuthorizationAction.ADMINISTRATOR_OPERATION: RolePolicy(UserRole.ADMIN),
+            AuthorizationAction.TEACHER_AND_ADMIN_OPERATION: AnyPolicy(
+                RolePolicy(UserRole.TEACHER),
+                RolePolicy(UserRole.ADMIN)
+            ),
             AuthorizationAction.TEACHER_OPERATION: RolePolicy(UserRole.TEACHER),
             AuthorizationAction.VIEW_STUDENT_CREDENTIALS: OwnStudentResourcePolicy(),
             AuthorizationAction.ACCESS_DAILY_TASK: OwnStudentResourcePolicy(),
+            AuthorizationAction.CHANGE_STUDENT_GOAL: edit_student_profile_policy,
+            AuthorizationAction.VIEW_STUDENT_ACHIEVEMENTS_PROGRESS: edit_student_profile_policy,
             AuthorizationAction.EDIT_STUDENT_AVATAR: edit_student_profile_policy,
             AuthorizationAction.EDIT_STUDENT_NICKNAME: edit_student_profile_policy,
             AuthorizationAction.ASSIGN_STUDENT_TO_GROUP: AnyPolicy(

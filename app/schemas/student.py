@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.core.enums import UserRole
 from app.schemas.base import APIResponse
+from app.schemas.reward import RewardResponse
 
 class StudentCreateRequest(BaseModel):
     name: str
@@ -23,11 +24,23 @@ class StudentResponse(APIResponse):
     course_names: list[str]
     group_ids: list[int]
     avatar: str | None = None
+    avatar_ring: str | None = None
     balance: float
     hash_access_key: str
-
+    
     # Access code - keyword for auth.
     access_code: str
+
+    @field_validator("balance")
+    @classmethod
+    def normalize_balance(cls, balance: float) -> float:
+        return round(balance + 1e-9, 1)
+
+class StudentGoalChangeResponse(APIResponse):
+    new_goal: RewardResponse
+
+class StudentGoalChangeRequest(BaseModel):
+    new_goal_reward_id: int
 
 class StudentProfileResponse(APIResponse):
     model_config = ConfigDict(from_attributes=True)
@@ -38,7 +51,14 @@ class StudentProfileResponse(APIResponse):
     course_names: list[str]
     group_ids: list[int]
     avatar: str | None = None
+    avatar_ring: str | None = None
     balance: float
+    current_goal: str | None = None
+    
+    @field_validator("balance")
+    @classmethod
+    def normalize_balance(cls, balance: float) -> float:
+        return round(balance + 1e-9, 1)
 
     @model_validator(mode="before")
     @classmethod
@@ -58,7 +78,9 @@ class StudentProfileResponse(APIResponse):
                 group.course.name for group in value.groups
             )),
             "avatar": value.avatar,
+            "avatar_ring": value.avatar_ring,
             "balance": value.balance,
+            "current_goal": getattr(value, "current_goal", None),
         }
 
 
@@ -70,6 +92,11 @@ class BalanceLeaderboardEntry(BaseModel):
     balance: float
     course_names: list[str]
 
+    @field_validator("balance")
+    @classmethod
+    def normalize_balance(cls, balance: float) -> float:
+        return round(balance + 1e-9, 1)
+
 
 class BalanceLeaderboardResponse(BaseModel):
     entries: list[BalanceLeaderboardEntry]
@@ -80,8 +107,16 @@ class BalanceLeaderboardResponse(BaseModel):
 
 class BalanceLeaderboardRankResponse(BaseModel):
     student_id: int
+    student_avatar: str | None = None
+    avatar_ring: str | None = None
+    name: str
     rank: int
     balance: float
+
+    @field_validator("balance")
+    @classmethod
+    def normalize_balance(cls, balance: float) -> float:
+        return round(balance + 1e-9, 1)
 
 class StudentAvatarEditRequest(BaseModel):
     new_avatar: str = Field(min_length=1, max_length=16)

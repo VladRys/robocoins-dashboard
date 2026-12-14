@@ -1,19 +1,26 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from app.api.dependencies import (
-    get_authenticated_admin,
     get_authenticated_user,
     get_authenticated_teacher,
+    get_optional_authenticated_user,
     get_authorization_service,
+    get_reward_service,
+    get_student_achievement_service,
+    get_transaction_repository,
     get_streak_service,
     get_student_service,
+    get_registration_service,
 )
 from app.api.errors import validation_error_message
 from app.core.enums import AuthorizationAction, HttpErrorMessage, StatusEnum
 from app.models.user import User
+from app.schemas.reward import RewardResponse
 from app.schemas.student import (
     StudentAvatarEditRequest,
     StudentCreateRequest,
+    StudentGoalChangeRequest,
+    StudentGoalChangeResponse,
     StudentNicknameEditRequest,
     StudentProfileResponse,
     StudentResponse,
@@ -22,9 +29,18 @@ from app.schemas.student import (
     BalanceLeaderboardRankResponse,
 )
 from app.schemas.auth import StudentCredentialsResponse
+from app.schemas.achievement import (
+    AchievementResponse,
+    CoinAchievementProgressItem,
+    StudentAchievementProgressResponse,
+)
 from app.services.authorization import AuthorizationService
+from app.services.reward import RewardService
 from app.services.student import StudentService
+from app.services.student_achievement import StudentAchievementService
+from app.repositories.transaction import TransactionRepository
 from app.services.streak import StreakService
+from app.services.registration import RegistrationService
 from app.schemas.streak import StreakResponse, LongestStreakResponse, StreakDaysUpdate
 
 student_router = APIRouter(
@@ -32,6 +48,115 @@ student_router = APIRouter(
     tags=["students"],
 )
 
+
+@student_router.get(
+    "/{student_id}/achievements",
+    response_model=StudentAchievementProgressResponse,
+)
+async def get_student_achievement_progress(
+    student_id: int,
+    student_service: StudentService = Depends(get_student_service),
+    achievement_service: StudentAchievementService = Depends(
+        get_student_achievement_service
+    ),
+    transaction_repository: TransactionRepository = Depends(
+        get_transaction_repository
+    ),
+    authorization: AuthorizationService = Depends(get_authorization_service),
+    user: User = Depends(get_authenticated_user),
+) -> StudentAchievementProgressResponse:
+    if await student_service.get_student_by_id(student_id) is None:
+        raise HTTPException(status_code=404, detail=HttpErrorMessage.STUDENT_NOT_FOUND)
+    if not await authorization.is_allowed(
+        AuthorizationAction.VIEW_STUDENT_ACHIEVEMENTS_PROGRESS,
+        user,
+        student_id,
+    ):
+        raise HTTPException(status_code=403, detail=HttpErrorMessage.FORBIDDEN)
+
+    earned_coins = await transaction_repository.get_total_earned_coins(student_id)
+    progress = await achievement_service.get_coin_earning_progress(
+        student_id,
+        earned_coins,
+    )
+    earned_daily_task_achievements = (
+        await achievement_service.get_earned_daily_task_achievements(student_id)
+    )
+    return StudentAchievementProgressResponse(
+        earned_coins=earned_coins,
+        achievements=[
+            CoinAchievementProgressItem(
+                id=achievement.id,
+                name=achievement.name,
+                description=achievement.description,
+                icon=achievement.icon,
+                type=achievement.type,
+                category=achievement.category,
+                required_coins=achievement.required_coins,
+                earned=earned,
+                progress_percent=percent,
+            )
+            for achievement, earned, percent in progress
+        ],
+        earned_daily_task_achievements=[
+            AchievementResponse.model_validate(achievement)
+            for achievement in earned_daily_task_achievements
+        ],
+    )
+
+
+@student_router.get(
+    "/{student_id}/earned-achievements",
+    response_model=list[AchievementResponse],
+)
+async def get_student_earned_achievements(
+    student_id: int,
+    student_service: StudentService = Depends(get_student_service),
+    achievement_service: StudentAchievementService = Depends(
+        get_student_achievement_service
+    ),
+    _user: User = Depends(get_authenticated_user),
+) -> list[AchievementResponse]:
+    if await student_service.get_student_by_id(student_id) is None:
+        raise HTTPException(status_code=404, detail=HttpErrorMessage.STUDENT_NOT_FOUND)
+
+    achievements = await achievement_service.get_earned_achievements(student_id)
+    return [
+        AchievementResponse.model_validate(achievement)
+        for achievement in achievements
+    ]
+
+
+@student_router.patch("/{student_id}/change-goal", response_model=StudentGoalChangeResponse)
+async def change_goal(
+    student_id: int,
+    request: StudentGoalChangeRequest,
+    student_service: StudentService = Depends(get_student_service),
+    reward_service: RewardService = Depends(get_reward_service),
+    authorization: AuthorizationService = Depends(get_authorization_service),
+    _user: User = Depends(get_authenticated_user),
+) -> StudentGoalChangeResponse:
+    student = await student_service.get_student_by_id(student_id)
+    if student is None:
+        raise HTTPException(status_code=404, detail=HttpErrorMessage.STUDENT_NOT_FOUND)
+    can_change_goal = getattr(authorization, "is_allowed", None)
+    if can_change_goal is not None and not await can_change_goal(
+        AuthorizationAction.CHANGE_STUDENT_GOAL,
+        _user,
+        student_id,
+    ):
+        raise HTTPException(status_code=403, detail=HttpErrorMessage.CHANGE_STUDENT_GOAL)
+    new_goal = await reward_service.get_reward_by_id(request.new_goal_reward_id)
+    if new_goal is None:
+        raise HTTPException(status_code=404, detail=HttpErrorMessage.REWARD_NOT_FOUND)
+    updated_student = await student_service.change_student_goal(
+        student_id,
+        new_goal.id,
+        new_goal.name,
+    )
+    if updated_student is None:
+        raise HTTPException(status_code=404, detail=HttpErrorMessage.STUDENT_NOT_FOUND)
+    return StudentGoalChangeResponse(new_goal=RewardResponse.model_validate(new_goal))
 
 @student_router.get("/{student_id}/streak", response_model=StreakResponse)
 async def get_student_streak(
@@ -136,6 +261,9 @@ async def get_balance_leaderboard_rank(
     rank, student = result
     return BalanceLeaderboardRankResponse(
         student_id=student.id,
+        student_avatar=student.avatar,
+        avatar_ring=student.avatar_ring,
+        name=student.name,
         rank=rank,
         balance=student.balance,
     )
@@ -145,9 +273,20 @@ async def get_balance_leaderboard_rank(
 async def create_student(
     student: StudentCreateRequest,
     service: StudentService = Depends(get_student_service),
+    _user: User | None = Depends(get_optional_authenticated_user),
+    authorization: AuthorizationService = Depends(get_authorization_service),
+    registration_service: RegistrationService = Depends(get_registration_service),
 ) -> StudentResponse:
+    """Create a new student. If the user is not authenticated teacher then, open registration must be enabled."""
     try:
+        if not await registration_service.is_open():
+            if _user is None:
+                raise HTTPException(status_code=403, detail=HttpErrorMessage.OPEN_REGISTRATION_DISABLED)
+            if not await authorization.is_allowed(AuthorizationAction.TEACHER_OPERATION, _user):
+                raise HTTPException(status_code=403, detail=HttpErrorMessage.ONLY_TEACHERS_CAN_MODIFY)
+            
         new_student = await service.create_student(student)
+        
     except ValueError as error:
         raise HTTPException(
             status_code=404,
@@ -254,6 +393,30 @@ async def edit_student_nickname(
     if updated_student is None:
         raise HTTPException(status_code=404, detail=HttpErrorMessage.STUDENT_NOT_FOUND)
     return StudentProfileResponse.model_validate(updated_student)
+
+@student_router.patch("/{student_id}/avatar-ring", response_model=StudentProfileResponse)
+async def edit_student_avatar_ring(
+    student_id: int,
+    request: StudentAvatarEditRequest,
+    service: StudentService = Depends(get_student_service),
+    user: User = Depends(get_authenticated_user),
+    authorization: AuthorizationService = Depends(get_authorization_service),
+) -> StudentProfileResponse:
+    student = await service.get_student_by_id(student_id)
+    if student is None:
+        raise HTTPException(status_code=404, detail=HttpErrorMessage.STUDENT_NOT_FOUND)
+
+    can_edit_avatar_ring = await authorization.is_allowed(
+        AuthorizationAction.EDIT_STUDENT_AVATAR, user, student_id
+    )
+    if not can_edit_avatar_ring:
+        raise HTTPException(status_code=403, detail="You cannot change this student's avatar ring")
+
+    updated_student = await service.update_student_avatar_ring(student_id, request.new_avatar)
+    if updated_student is None:
+        raise HTTPException(status_code=404, detail=HttpErrorMessage.STUDENT_NOT_FOUND)
+    return StudentProfileResponse.model_validate(updated_student)
+
 
 @student_router.get("/{student_id}/credentials", response_model = StudentCredentialsResponse)
 async def show_student_credentials(

@@ -1,11 +1,11 @@
 from datetime import datetime, timezone
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.enums import BalanceChangeReasons
 from app.models.group import Group
+from app.repositories.group import GroupRepository
 from app.models.transaction import BalanceTransaction
 from app.repositories.student import StudentRepository
+from app.services.student_achievement import StudentAchievementService
 from app.repositories.transaction import TransactionRepository
 from app.schemas.balance import BalanceChangeRequest
 
@@ -28,13 +28,30 @@ class InsufficientBalanceToCancelError(Exception):
 class BalanceService:
     def __init__(
         self,
-        session: AsyncSession,
+        session,
         student_repository: StudentRepository,
         transaction_repository: TransactionRepository,
+        group_repository: GroupRepository | None = None,
+        student_achievement_service: StudentAchievementService | None = None,
     ):
         self.session = session
         self.student_repository = student_repository
         self.transaction_repository = transaction_repository
+        self.group_repository = group_repository or GroupRepository(
+            student_repository.session
+        )
+        self.student_achievement_service = student_achievement_service
+
+    async def _award_coin_earning_achievements(self, student_id: int) -> None:
+        if self.student_achievement_service is None:
+            return
+        earned_coins = await self.transaction_repository.get_total_earned_coins(
+            student_id
+        )
+        await self.student_achievement_service.award_coin_earning_achievements(
+            student_id,
+            earned_coins,
+        )
 
     async def get_balance(self, student_id: int) -> float:
         student = await self.student_repository.get_student_by_id(student_id)
@@ -45,7 +62,7 @@ class BalanceService:
     async def change_balance(
         self, student_id: int, change: BalanceChangeRequest
     ) -> tuple[float, BalanceTransaction]:
-        signed_amount = sum(reason.balance_delta for reason in change.reason)
+        signed_amount = sum(reason.balance_delta for reason in change.reason) + float(change.custom_amount or 0)
         operation = "deposit" if signed_amount > 0 else "deduct"
         amount = abs(signed_amount)
         balance = await self.student_repository.change_balance(
@@ -59,34 +76,23 @@ class BalanceService:
             student_id=student_id,
             operation=operation,
             amount=amount,
-            reason=[reason.value for reason in change.reason],
+            reason=[reason.value for reason in change.reason]
+            + ([change.custom_reason] if change.custom_reason else []),
         )
         await self.transaction_repository.create(transaction)
-        await self.session.commit()
+        await self._award_coin_earning_achievements(student_id)
+        await self.transaction_repository.commit()
         return balance, transaction
 
     async def award_group_practice_completed(
         self, group_id: int
     ) -> tuple[Group, list[tuple[float, BalanceTransaction]]] | None:
         """Award one practice-completed coin to every current group member."""
-        from sqlalchemy import select
-
-        from app.models.student import Student
-        from app.models.group import student_groups
-
-        group = await self.session.get(Group, group_id)
+        group = await self.group_repository.get_group_by_id(group_id)
         if group is None:
             return None
 
-        student_ids = list(
-            (
-                await self.session.scalars(
-                    select(student_groups.c.student_id)
-                    .where(student_groups.c.group_id == group_id)
-                    .order_by(student_groups.c.student_id)
-                )
-            ).all()
-        )
+        student_ids = await self.group_repository.get_group_student_ids(group_id)
         results: list[tuple[float, BalanceTransaction]] = []
         for student_id in student_ids:
             balance = await self.student_repository.change_balance(student_id, 1.0)
@@ -99,9 +105,10 @@ class BalanceService:
                 reason=[BalanceChangeReasons.PRACTICE_COMPLETED.value],
             )
             await self.transaction_repository.create(transaction)
+            await self._award_coin_earning_achievements(student_id)
             results.append((balance, transaction))
 
-        await self.session.commit()
+        await self.transaction_repository.commit()
         return group, results
 
     async def get_history(
@@ -138,7 +145,7 @@ class BalanceService:
 
         transaction.cancelled_at = datetime.now(timezone.utc)
         transaction.cancelled_by_user_id = cancelled_by_user_id
-        await self.session.commit()
+        await self.session.flush()
+        await self._award_coin_earning_achievements(transaction.student_id)
+        await self.transaction_repository.commit()
         return balance, transaction
-
-

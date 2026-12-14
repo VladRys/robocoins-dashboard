@@ -1,7 +1,8 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import Float, Numeric, case, cast, func, or_, select, update
 from sqlalchemy.orm import selectinload
 
+from app.core.enums import UserRole
 from app.models.student import Student
 from app.models.group import Group, student_groups
 from app.models.user import User
@@ -97,6 +98,27 @@ class StudentRepository:
         await self.session.commit()
         return await self.get_student_by_id(student_id)
 
+    async def change_student_goal(
+        self,
+        student_id: int,
+        goal_reward_id: int,
+        goal_name: str,
+    ) -> Student | None:
+        result = await self.session.execute(
+            update(Student)
+            .where(Student.id == student_id)
+            .values(
+                current_goal=goal_name,
+                current_goal_reward_id=goal_reward_id,
+            )
+            .returning(Student.id)
+        )
+        updated_id = result.scalar_one_or_none()
+        if updated_id is None:
+            return None
+        await self.session.commit()
+        return await self.get_student_by_id(updated_id)
+
     async def update_access_code(self, student_id: int, new_access_code: str) -> Student | None:
         student = await self.session.get(Student, student_id)
         if student is None:
@@ -113,13 +135,17 @@ class StudentRepository:
 
     async def change_balance(self, student_id: int, amount: float) -> float | None:
         """Atomically change a balance without allowing it to fall below zero."""
+        new_balance = cast(
+            func.round(cast(Student.balance + amount, Numeric), 1),
+            Float,
+        )
         result = await self.session.execute(
             update(Student)
             .where(Student.id == student_id)
             .values(
                 balance=case(
                     (Student.balance + amount < 0, 0),
-                    else_=Student.balance + amount,
+                    else_=new_balance,
                 )
             )
             .returning(Student.balance)
@@ -137,8 +163,14 @@ class StudentRepository:
         statement = update(Student).where(Student.id == student_id)
         if delta < 0:
             statement = statement.where(Student.balance >= amount)
+        new_balance = cast(
+            func.round(cast(Student.balance + delta, Numeric), 1),
+            Float,
+        )
         result = await self.session.execute(
-            statement.values(balance=Student.balance + delta).returning(Student.balance)
+            statement.values(
+                balance=new_balance
+            ).returning(Student.balance)
         )
         return result.scalar_one_or_none()
 
@@ -160,8 +192,49 @@ class StudentRepository:
         )
         return result.scalar_one_or_none()
     
-    async def create_student(self, student: Student) -> Student:
-        """Create a new student record."""
+    async def has_access_code(self, access_code: str) -> bool:
+        result = await self.session.scalar(
+            select(User.id).where(User.access_code == access_code)
+        )
+        return result is not None
+
+    async def create_student(
+        self,
+        *,
+        name: str,
+        avatar: str,
+        group_ids: list[int],
+        access_code: str,
+        hash_access_key: str,
+    ) -> Student:
+        """Create a student and its associated user record."""
+        result = await self.session.execute(
+            select(Group)
+            .options(selectinload(Group.course))
+            .where(Group.id.in_(group_ids))
+        )
+        groups = list(result.scalars().all())
+        if len(groups) != len(group_ids):
+            raise ValueError("One or more groups were not found")
+
+        user = User(
+            name=name,
+            role=UserRole.STUDENT.value,
+            access_code=access_code,
+        )
+        self.session.add(user)
+        await self.session.flush()
+
+        student = Student(
+            id=user.id,
+            user_id=user.id,
+            name=name,
+            avatar=avatar,
+            balance=0.0,
+            groups=groups,
+            hash_access_key=hash_access_key,
+            access_code=access_code,
+        )
         self.session.add(student)
         await self.session.commit()
         # Reload relationships explicitly before the API builds its response.
@@ -182,5 +255,13 @@ class StudentRepository:
         if len(groups) != len(set(group_ids)):
             raise ValueError("One or more groups were not found")
         student.groups = groups
+        await self.session.commit()
+        return await self.get_student_by_id(student_id)
+
+    async def update_avatar_ring(self, student_id: int, avatar_ring: str) -> Student | None:
+        student = await self.session.get(Student, student_id)
+        if student is None:
+            return None
+        student.avatar_ring = avatar_ring
         await self.session.commit()
         return await self.get_student_by_id(student_id)

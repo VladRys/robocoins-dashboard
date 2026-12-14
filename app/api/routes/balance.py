@@ -1,14 +1,19 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app.schemas.reward import RewardProgressResponse, RewardResponse
+from app.services import authorization
+from app.services.authorization import AuthorizationService
 from app.services.reward import RewardService
+from app.services.student import StudentService
 
 from app.api.dependencies import (
     get_authenticated_teacher,
     get_authenticated_user,
+    get_authorization_service,
     get_balance_service,
     get_reward_service,
+    get_student_service,
 )
-from app.core.enums import HttpErrorMessage, BalanceChangeReasons
+from app.core.enums import AuthorizationAction, HttpErrorMessage, BalanceChangeReasons
 from app.models.user import User
 from app.schemas.balance import (
     BalanceChangeRequest,
@@ -46,32 +51,29 @@ async def get_student_balance_by_id(
 @coins_router.get("/{student_id}/reward-progress", response_model=RewardProgressResponse)
 async def get_student_reward_progress(
     student_id: int,
-    service: BalanceService = Depends(get_balance_service),
+    student_service: StudentService = Depends(get_student_service),
     rewards_service: RewardService = Depends(get_reward_service),
     _user: User = Depends(get_authenticated_user),
 ) -> RewardProgressResponse:
-    try:
-        balance = await service.get_balance(student_id)
-    except StudentNotFoundError:
-        raise HTTPException(status_code=404, detail=HttpErrorMessage.STUDENT_NOT_FOUND) from None
+    student = await student_service.get_student_by_id(student_id)
+    if student is None:
+        raise HTTPException(status_code=404, detail=HttpErrorMessage.STUDENT_NOT_FOUND)
 
-    next_reward = next(
-        (reward for reward in await rewards_service.get_rewards_for_student(student_id) if reward.price > balance),
-        None,
+    progress = await rewards_service.get_student_reward_progress(
+        student_id=student_id,
+        balance=student.balance,
+        current_goal=student.current_goal,
+        current_goal_reward_id=getattr(student, "current_goal_reward_id", None),
     )
-    if next_reward is None:
-        return RewardProgressResponse(
-            balance=balance,
-            reward=None,
-            coins_remaining=None,
-            progress_percent=None,
-        )
-
     return RewardProgressResponse(
-        balance=balance,
-        reward=RewardResponse.model_validate(next_reward),
-        coins_remaining=next_reward.price - balance,
-        progress_percent=round(balance / next_reward.price * 100, 2),
+        balance=student.balance,
+        current_goal=(
+            RewardResponse.model_validate(progress.current_goal)
+            if progress.current_goal is not None
+            else None
+        ),
+        coins_remaining=progress.coins_remaining,
+        progress_percent=progress.progress_percent,
     )
 
 
@@ -83,9 +85,13 @@ async def change_student_balance(
     student_id: int,
     change: BalanceChangeRequest,
     service: BalanceService = Depends(get_balance_service),
-    _user: User = Depends(get_authenticated_teacher),
+    authorization: AuthorizationService = Depends(get_authorization_service),
+    _user: User = Depends(get_authenticated_user),
 ) -> BalanceChangeResponse:
     try:
+        if not await authorization.is_allowed(AuthorizationAction.TEACHER_AND_ADMIN_OPERATION, _user, subject_id=student_id):
+            raise HTTPException(status_code=403, detail=HttpErrorMessage.FORBIDDEN) from None
+        
         balance, transaction = await service.change_balance(student_id, change)
     except StudentNotFoundError:
         raise HTTPException(status_code=404, detail=HttpErrorMessage.STUDENT_NOT_FOUND) from None
@@ -102,12 +108,16 @@ async def change_student_balance(
 async def cancel_student_transaction(
     transaction_id: int,
     service: BalanceService = Depends(get_balance_service),
-    teacher: User = Depends(get_authenticated_teacher),
+    _user: User = Depends(get_authenticated_user),
+    authorization: AuthorizationService = Depends(get_authorization_service),
 ) -> BalanceChangeResponse:
     try:
+        if not await authorization.is_allowed(AuthorizationAction.TEACHER_AND_ADMIN_OPERATION, _user):
+            raise HTTPException(status_code=403, detail=HttpErrorMessage.FORBIDDEN) from None
+        
         balance, transaction = await service.cancel_transaction(
             transaction_id,
-            cancelled_by_user_id=teacher.id,
+            cancelled_by_user_id=_user.id,
         )
     except TransactionNotFoundError:
         raise HTTPException(
@@ -131,11 +141,13 @@ async def cancel_student_transaction(
     )
 
 @coins_ext_router.get("/balanceChangeReasons")
-async def get_balance_change_reasons(
-    _user: User = Depends(get_authenticated_user),
-) -> BalanceChangeReasonsResponse:
+async def get_balance_change_reasons() -> BalanceChangeReasonsResponse:
     return BalanceChangeReasonsResponse(
-        reasons=[{"reason": reason, "type": reason.type} for reason in BalanceChangeReasons],
+        reasons=[
+            {"reason": reason, "type": reason.type}
+            for reason in BalanceChangeReasons
+            if reason != BalanceChangeReasons.REWARD_PURCHASE
+        ],
     )
 
 @coins_router.get(

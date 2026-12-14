@@ -1,8 +1,8 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import or_, select
 
-from app.models.reward import Reward
-from app.core.enums import CourseCategory
+from app.models.reward import Reward, StudentPurchasedReward
+from app.core.enums import CourseCategory, PurchasedRewardStatus
 
 class RewardRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -26,11 +26,15 @@ class RewardRepository:
     async def get_reward_by_id(self, reward_id: int) -> Reward | None:
         return await self.session.get(Reward, reward_id)
 
-    async def get_reward_by_name(self, reward_name: str) -> Reward:
+    async def get_reward_by_name(self, reward_name: str) -> Reward | None:
+        rewards = await self.get_rewards_by_name(reward_name)
+        return rewards[0] if len(rewards) == 1 else None
+
+    async def get_rewards_by_name(self, reward_name: str) -> list[Reward]:
         result = await self.session.execute(
-            select(Reward).where(Reward.name == reward_name)
+            select(Reward).where(Reward.name == reward_name).order_by(Reward.id)
         )
-        return result.scalar_one_or_none()
+        return list(result.scalars().all())
 
     async def get_all_rewards(self, course_category: CourseCategory | None = None) -> list[Reward]:
         query = select(Reward)
@@ -62,3 +66,18 @@ class RewardRepository:
         )
         return list(rewards.scalars().all())
     
+    async def record_reward_purchase(self, student_id: int, reward_id: int, status: PurchasedRewardStatus = PurchasedRewardStatus.PURCHASED) -> None:
+        student_reward = StudentPurchasedReward(student_id=student_id, reward_id=reward_id, status=status.value)
+        self.session.add(student_reward)
+        await self.session.commit()
+
+    async def get_student_purchases(
+        self, student_id: int
+    ) -> list[tuple[StudentPurchasedReward, Reward]]:
+        result = await self.session.execute(
+            select(StudentPurchasedReward, Reward)
+            .join(Reward, Reward.id == StudentPurchasedReward.reward_id)
+            .where(StudentPurchasedReward.student_id == student_id)
+            .order_by(StudentPurchasedReward.id.desc())
+        )
+        return list(result.all())

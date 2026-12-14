@@ -15,12 +15,16 @@ from app.core.database import Base
 from app.models.course import Course
 from app.models.group import Group
 from app.models.session import Session
+from app.models.google_oauth_state import GoogleOAuthState
+from app.models.telegram_link_token import TelegramLinkToken
 from app.models.student import Student
 from app.models.teacher import Teacher
 from app.models.transaction import BalanceTransaction
 from app.models.reward import Reward
 from app.models.user import User
 from app.models.daily_task import DailyTask
+from app.models.streak import Streak
+from app.models.achievement import Achievement, StudentAchievement
 from app.core.config import Config as cfg
 
 # this is the Alembic Config object, which provides

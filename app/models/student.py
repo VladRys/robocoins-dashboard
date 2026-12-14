@@ -6,6 +6,7 @@ from sqlalchemy import CheckConstraint, Float, ForeignKey, Integer, String, Uniq
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.models.achievement import StudentAchievement
 
 if TYPE_CHECKING:
     from app.models.group import Group
@@ -45,13 +46,23 @@ class Student(Base):
         cascade="all, delete-orphan",
     )
     avatar: Mapped[str | None] = mapped_column(String, nullable=True)
+    avatar_ring: Mapped[str | None] = mapped_column(String, nullable=True)
     balance: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     hash_access_key: Mapped[str] = mapped_column(String, nullable=False, unique=True)
 
     # Access code - keyword for auth.
     access_code: Mapped[str] = mapped_column(String, nullable=False, unique=True)
 
-    # TODO: Add achievements and streak system
     current_streak: Mapped[list["Streak"]] = relationship(
         back_populates="student", cascade="all, delete-orphan"
+    )
+    current_goal: Mapped[str | None] = mapped_column(String, nullable=True)
+    current_goal_reward_id: Mapped[int | None] = mapped_column(
+        ForeignKey("rewards.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    achievements: Mapped[list["StudentAchievement"]] = relationship(
+        back_populates="student",
+        cascade="all, delete-orphan",
     )

@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import unquote
@@ -19,25 +19,35 @@ from app.api.routes.daily_task import (
     get_daily_task_test_tasks,
 )
 from app.core.database import Base
-from app.core.enums import AuthorizationAction, ProductMode, TaskType, UserRole
-from app.models.course import Course  # noqa: F401
+from app.core.enums import (
+    AchievementCategory,
+    AchievementType,
+    AuthorizationAction,
+    ProductMode,
+    TaskType,
+    UserRole,
+)
+from app.models.achievement import Achievement, StudentAchievement
+from app.models.course import Course  
 from app.models.daily_task import (
     CourseDailyTask,
     DailyTask,
     DailyTaskQuestion,
     StudentDailyTask,
 )
-from app.models.group import Group  # noqa: F401
+from app.models.group import Group  
 from app.models.student import Student
-from app.models.streak import Streak  # noqa: F401
-from app.models.teacher import Teacher  # noqa: F401
+from app.models.streak import Streak  
+from app.models.teacher import Teacher
 from app.models.transaction import BalanceTransaction
 from app.models.user import User
 from app.schemas.daily_task import DailyTaskAnswer
+from app.services import daily_task as daily_task_module
 from app.services.daily_task import (
     DailyTaskAlreadyCompletedError,
     DailyTaskService,
 )
+from scripts.seed_demo_data import seed_demo_achievements
 
 
 def test_daily_task_routes_use_authorization_service():
@@ -157,7 +167,7 @@ def test_seeded_embedded_questions_are_scoped_to_their_courses():
                 for slug, task_data in TASKS.items()
                 if task_data.get("course_names")
             ]
-            assert len(scoped_tasks) == 82
+            assert len(scoped_tasks) == 98
             for course_name in (
                 "Unity Beginner",
                 "Construct 3",
@@ -169,7 +179,7 @@ def test_seeded_embedded_questions_are_scoped_to_their_courses():
                     for _, task_data in scoped_tasks
                     if task_data["course_names"] == [course_name]
                 ]
-                assert len(course_tasks) == 6
+                assert len(course_tasks) == 8
                 assert {
                     task_data["type"] for task_data in course_tasks
                 } == {"multiple_choice", "true_false", "text"}
@@ -178,7 +188,7 @@ def test_seeded_embedded_questions_are_scoped_to_their_courses():
                 for _, task_data in scoped_tasks
                 if task_data["course_names"] == ["Web Middle"]
             ]
-            assert len(web_middle_tasks) == 30
+            assert len(web_middle_tasks) == 32
             assert {
                 task_data["type"] for task_data in web_middle_tasks
             } == {"multiple_choice", "true_false", "text"}
@@ -250,6 +260,46 @@ def test_seeded_embedded_questions_are_scoped_to_their_courses():
                 assert {
                     TASKS[slug]["type"] for slug in additional_slugs
                 } == {"multiple_choice", "true_false", "text"}
+
+            for course_name, added_slugs in (
+                (
+                    "Arduino Junior",
+                    ("junior_led_resistor", "junior_button_input"),
+                ),
+                (
+                    "Middle Embedded",
+                    ("middle_pwm_brightness", "middle_i2c_bus"),
+                ),
+                (
+                    "Pro Embedded",
+                    ("pro_interrupt_handler", "pro_analog_read"),
+                ),
+                (
+                    "Unity Beginner",
+                    ("unity_beginner_gameobject", "unity_beginner_play_mode"),
+                ),
+                (
+                    "Construct 3",
+                    ("construct3_event_sheet", "construct3_layout_scene"),
+                ),
+                (
+                    "Unity 3D",
+                    ("unity3d_quaternion", "unity3d_prefab"),
+                ),
+                (
+                    "Unity 2D",
+                    ("unity2d_tilemap", "unity2d_orthographic_camera"),
+                ),
+                (
+                    "Web Middle",
+                    ("web_middle_semantic_nav", "web_middle_css_box_model"),
+                ),
+            ):
+                assert all(
+                    TASKS[slug]["course_names"] == [course_name]
+                    for slug in added_slugs
+                )
+                assert len(added_slugs) == 2
 
         await engine.dispose()
 
@@ -387,6 +437,253 @@ def test_daily_task_hides_answer_and_awards_correct_submission_once():
     asyncio.run(run())
 
 
+def test_daily_task_rewards_award_all_coin_achievement_types():
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        async with sessions() as session:
+            user = User(
+                id=1,
+                name="Student",
+                role=UserRole.STUDENT.value,
+                access_code="ABC12345",
+            )
+            student = Student(
+                id=1,
+                user_id=1,
+                name="Student",
+                balance=0.9,
+                hash_access_key="test-key",
+                access_code="ABC12345",
+            )
+            achievements = [
+                Achievement(
+                    name=f"{achievement_type.value} milestone",
+                    description="Earn one coin",
+                    icon="coin",
+                    type=achievement_type,
+                    category=AchievementCategory.COINS_EARNING,
+                    required_coins=1,
+                )
+                for achievement_type in AchievementType
+            ]
+            question = DailyTaskQuestion(
+                slug="coin-achievement-task",
+                question="Answer correctly",
+                task_type=TaskType.TEXT,
+                answer="correct",
+                reward=0.1,
+            )
+            session.add_all(
+                [
+                    user,
+                    student,
+                    *achievements,
+                    DailyTask(question=question),
+                    BalanceTransaction(
+                        student_id=student.id,
+                        operation="deposit",
+                        amount=0.9,
+                        reason=["theory"],
+                    ),
+                ]
+            )
+            await session.commit()
+
+            service = DailyTaskService(session)
+            await service.get_or_create(1)
+            result = await service.answer(1, "correct")
+
+            earned_ids = set(
+                (
+                    await session.scalars(
+                        select(StudentAchievement.achievement_id).where(
+                            StudentAchievement.student_id == student.id
+                        )
+                    )
+                ).all()
+            )
+            assert result.balance == 1.0
+            assert earned_ids == {achievement.id for achievement in achievements}
+
+        await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_daily_task_balance_update_uses_postgresql_numeric_rounding():
+    async def run():
+        session = SimpleNamespace(
+            scalar=AsyncMock(return_value=7.199999999999999),
+            scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
+            execute=AsyncMock(
+                return_value=SimpleNamespace(
+                    scalars=lambda: SimpleNamespace(all=lambda: [])
+                )
+            ),
+            add=lambda transaction: None,
+            flush=AsyncMock(),
+            commit=AsyncMock(),
+        )
+        service = DailyTaskService(session)
+        service.repository._get_assignment = AsyncMock(
+            return_value=SimpleNamespace(
+                completed_at=None,
+                task_date=date.today(),
+                daily_task=SimpleNamespace(
+                    question=SimpleNamespace(answer="LED", reward=0.1)
+                ),
+            )
+        )
+
+        result = await service.answer(1, "LED")
+        statement = session.scalar.await_args_list[0].args[0]
+        sql = str(statement.compile(dialect=postgresql.dialect()))
+
+        assert result.reward == 0.1
+        assert result.balance == 7.2
+        assert "round(CAST(students.balance AS NUMERIC) + CAST(" in sql
+        assert " AS NUMERIC)" in sql
+
+    asyncio.run(run())
+
+
+def test_daily_task_achievements_use_correct_day_streak_and_all_completions(
+    monkeypatch,
+):
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        async with sessions() as session:
+            user = User(
+                id=1,
+                name="Student",
+                role=UserRole.STUDENT.value,
+                access_code="ABC12345",
+            )
+            student = Student(
+                id=1,
+                user_id=1,
+                name="Student",
+                balance=0,
+                hash_access_key="test-key",
+                access_code="ABC12345",
+            )
+            question = DailyTaskQuestion(
+                slug="streak-achievement-question",
+                question="Which component emits light?",
+                task_type=TaskType.MULTIPLE_CHOICE,
+                options=["Resistor", "LED"],
+                answer="LED",
+                reward=0.1,
+            )
+            task = DailyTask(question=question)
+            session.add_all([user, student, task])
+            await session.flush()
+
+            first_day = date.today() - timedelta(days=9)
+            session.add_all(
+                StudentDailyTask(
+                    student_id=student.id,
+                    daily_task_id=task.id,
+                    task_date=first_day + timedelta(days=offset),
+                )
+                for offset in range(10)
+            )
+            await seed_demo_achievements(session)
+            daily_task_achievements = (
+                await session.scalars(
+                    select(Achievement).where(
+                        Achievement.category.in_(
+                            (
+                                AchievementCategory.DAILY_TASK_STREAK,
+                                AchievementCategory.DAILY_TASK_COMPLETION,
+                            )
+                        )
+                    )
+                )
+            ).all()
+            for achievement in daily_task_achievements:
+                achievement.type = (
+                    AchievementType.TROPHY
+                    if achievement.category == AchievementCategory.DAILY_TASK_STREAK
+                    else AchievementType.CERTIFICATE
+                )
+            await session.commit()
+
+        current_date = first_day
+        monkeypatch.setattr(
+            daily_task_module,
+            "date",
+            SimpleNamespace(today=lambda: current_date),
+        )
+        for offset in range(10):
+            current_date = first_day + timedelta(days=offset)
+            async with sessions() as session:
+                service = DailyTaskService(session)
+                answer = "Resistor" if offset == 4 else "LED"
+                await service.answer(1, answer)
+
+                if offset == 4:
+                    streak_achievement = await session.scalar(
+                        select(StudentAchievement.achievement_id)
+                        .join(
+                            Achievement,
+                            Achievement.id == StudentAchievement.achievement_id,
+                        )
+                        .where(
+                            StudentAchievement.student_id == 1,
+                            Achievement.category
+                            == AchievementCategory.DAILY_TASK_STREAK,
+                        )
+                    )
+                    assert streak_achievement is None
+
+        async with sessions() as session:
+            earned_categories = set(
+                (
+                    await session.scalars(
+                        select(Achievement.category)
+                        .join(
+                            StudentAchievement,
+                            StudentAchievement.achievement_id == Achievement.id,
+                        )
+                        .where(StudentAchievement.student_id == 1)
+                    )
+                ).all()
+            )
+            assert earned_categories == {
+                AchievementCategory.DAILY_TASK_STREAK,
+                AchievementCategory.DAILY_TASK_COMPLETION,
+            }
+            earned_types = set(
+                (
+                    await session.scalars(
+                        select(Achievement.type)
+                        .join(
+                            StudentAchievement,
+                            StudentAchievement.achievement_id == Achievement.id,
+                        )
+                        .where(StudentAchievement.student_id == 1)
+                    )
+                ).all()
+            )
+            assert earned_types == {
+                AchievementType.TROPHY,
+                AchievementType.CERTIFICATE,
+            }
+
+        await engine.dispose()
+
+    asyncio.run(run())
+
+
 def test_daily_task_selection_uses_course_ids_not_categories():
     async def run():
         engine = create_async_engine("sqlite+aiosqlite:///:memory:")
@@ -445,7 +742,81 @@ def test_daily_task_selection_uses_course_ids_not_categories():
     asyncio.run(run())
 
 
-def test_daily_tasks_are_synchronized_per_course_and_support_multiple_courses():
+def test_daily_tasks_repeat_in_oldest_assignment_order(monkeypatch):
+    async def run():
+        current_date = date(2026, 1, 1)
+        monkeypatch.setattr(
+            daily_task_module,
+            "date",
+            SimpleNamespace(today=lambda: current_date),
+        )
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        async with sessions() as session:
+            user = User(
+                id=1,
+                name="Student",
+                role=UserRole.STUDENT.value,
+                access_code="ABC12345",
+            )
+            course = Course(name="Course with repeating questions")
+            student = Student(
+                id=1,
+                user_id=1,
+                name="Student",
+                balance=0,
+                hash_access_key="test-key",
+                access_code="ABC12345",
+                groups=[Group(name="Student group", course=course)],
+            )
+            session.add_all([user, student])
+            await session.flush()
+            session.add_all(
+                [
+                    DailyTask(
+                        question=DailyTaskQuestion(
+                            slug=f"repeat-question-{index}",
+                            question=f"Question {index}",
+                            task_type=TaskType.TEXT,
+                            answer=str(index),
+                            course_ids=[course.id],
+                        )
+                    )
+                    for index in (1, 2)
+                ]
+            )
+            await session.commit()
+
+            service = DailyTaskService(session)
+            assigned_questions = []
+            for day in range(5):
+                current_date = date(2026, 1, 1) + timedelta(days=day)
+                assignments = await service.get_or_create_all(1)
+                assigned_questions.append(assignments[0].question)
+
+            assert assigned_questions == [
+                "Question 1",
+                "Question 2",
+                "Question 1",
+                "Question 2",
+                "Question 1",
+            ]
+
+        await engine.dispose()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "initial_balance",
+    [7.0, 17.0000000000001],
+)
+def test_daily_tasks_are_synchronized_per_course_and_support_multiple_courses(
+    initial_balance,
+):
     async def run():
         engine = create_async_engine("sqlite+aiosqlite:///:memory:")
         async with engine.begin() as connection:
@@ -471,7 +842,7 @@ def test_daily_tasks_are_synchronized_per_course_and_support_multiple_courses():
                 id=1,
                 user_id=1,
                 name="Student 1",
-                balance=0,
+                balance=initial_balance,
                 hash_access_key="test-key-1",
                 access_code="ABC00001",
                 groups=[group_a1, group_b],
@@ -532,10 +903,14 @@ def test_daily_tasks_are_synchronized_per_course_and_support_multiple_courses():
                 select(func.count()).select_from(StudentDailyTask)
             ) == 3
 
-            await service.answer(1, "A", course_id=course_a.id)
+            result_a = await service.answer(1, "A", course_id=course_a.id)
+            assert result_a.balance == round(initial_balance + 0.1, 1)
             result = await service.answer(1, "B", course_id=course_b.id)
             assert result.correct is True
-            assert result.balance == 0.2
+            assert result.balance == round(initial_balance + 0.2, 1)
+            assert await session.scalar(
+                select(Student.balance).where(Student.id == 1)
+            ) == round(initial_balance + 0.2, 1)
 
         await engine.dispose()
 

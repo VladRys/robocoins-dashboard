@@ -32,6 +32,10 @@ class HttpErrorMessage(str, Enum):
     COURSE_ALREADY_EXISTS = "A course with this name already exists"
     COURSE_CREATION_FAILED = "Course creation failed"
     SOMETHING_WENT_WRONG = "Something went wrong"
+    FORBIDDEN = "Forbidden"
+    REWARD_NOT_FOUND = "Reward not found"
+    CHANGE_STUDENT_GOAL = "Only student's teacher or admin can change student's goal"
+    OPEN_REGISTRATION_DISABLED = "Open registration is disabled. Please contact a teacher to create an account."
 
 
 class StatusEnum(str, Enum):
@@ -49,6 +53,23 @@ class UserRole(StrEnum):
     ADMIN = "admin"
 
 
+class GoogleOAuthFlow(StrEnum):
+    LOGIN = "login"
+    LINK = "link"
+
+
+class GoogleOAuthStatus(StrEnum):
+    LOGIN = "login"
+    LINKED = "linked"
+    NOT_LINKED = "not_linked"
+    ALREADY_LINKED = "already_linked"
+    SESSION_EXPIRED = "session_expired"
+    INVALID_STATE = "invalid_state"
+    CANCELLED = "cancelled"
+    VERIFICATION_FAILED = "verification_failed"
+    PROFILE_MISSING = "profile_missing"
+
+
 class AuthorizationAction(StrEnum):
     ADMINISTRATOR_OPERATION = "administrator_operation"
     TEACHER_OPERATION = "teacher_operation"
@@ -59,6 +80,9 @@ class AuthorizationAction(StrEnum):
     ASSIGN_STUDENT_TO_GROUP = "assign_student_to_group"
     REMOVE_STUDENT_FROM_GROUP = "remove_student_from_group"
     SHOW_STUDENT_CREDENTIALS = "show_student_credentials"
+    TEACHER_AND_ADMIN_OPERATION = "teacher_and_admin_operation"
+    CHANGE_STUDENT_GOAL = "change_student_goal"
+    VIEW_STUDENT_ACHIEVEMENTS_PROGRESS = "view_student_achievements_progress"
 
 
 class CourseCategory(StrEnum):
@@ -86,6 +110,7 @@ class BalanceChangeReasons(StrEnum):
     DISCIPLINE_BREAKDOWN = "discipline_breakdown"
     MIDDLE_LEVEL_VIOLATION = "middle_level_violation"
     SERIOUS_VIOLATION = "serious_violation"
+    REWARD_PURCHASE = "reward_purchase"
 
     @property
     def type(self) -> BalanceChangeType:
@@ -107,6 +132,7 @@ class BalanceChangeReasons(StrEnum):
             BalanceChangeReasons.DISCIPLINE_BREAKDOWN: -1.0,
             BalanceChangeReasons.MIDDLE_LEVEL_VIOLATION: -2.0,
             BalanceChangeReasons.SERIOUS_VIOLATION: -3.0,
+            BalanceChangeReasons.REWARD_PURCHASE: 0.0,
         }[self]
 
 class TaskType(StrEnum):
@@ -114,3 +140,17 @@ class TaskType(StrEnum):
     TRUE_FALSE = "true_false"
     TEXT = "text"
     PICTURE = "picture"
+
+class AchievementType(StrEnum):
+    BADGE = "badge"
+    TROPHY = "trophy"
+    CERTIFICATE = "certificate"
+
+class AchievementCategory(StrEnum):
+    COINS_EARNING = "coins_earning"
+    DAILY_TASK_STREAK = "daily_task_streak"
+    DAILY_TASK_COMPLETION = "daily_task_completion"
+
+class PurchasedRewardStatus(StrEnum):
+    PURCHASED = "purchased"
+    WAITING_FOR_ACTIVATION = "waiting_for_activation"
