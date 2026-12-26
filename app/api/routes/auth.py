@@ -101,10 +101,10 @@ def _google_result_response(
                 if user and user.get("role") == UserRole.TEACHER.value
                 else ""
             )
-            target = f"https://robocoins.tech{path}"
+            target = f"https://app.robocoins.tech{path}"
         else:
             query = urlencode({"google": result.value})
-            target = f"https://robocoins.tech/?{query}"
+            target = f"https://app.robocoins.tech/?{query}"
         response = RedirectResponse(target, status_code=303)
 
     response.headers["Cache-Control"] = "no-store"

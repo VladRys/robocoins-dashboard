@@ -236,8 +236,8 @@ def test_google_callback_rejects_state_from_another_browser():
 @pytest.mark.parametrize(
     ("role", "expected_location"),
     [
-        ("teacher", "https://robocoins.tech/group"),
-        ("student", "https://robocoins.tech"),
+        ("teacher", "https://app.robocoins.tech/group"),
+        ("student", "https://app.robocoins.tech"),
     ],
 )
 def test_google_login_redirects_to_frontend_for_role(role, expected_location):
