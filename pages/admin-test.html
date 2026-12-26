@@ -152,10 +152,19 @@
             <label for="reward-price">Стоимость в монетах</label><input id="reward-price" type="number" min="0" step="1" required>
             <label for="reward-description">Описание</label><textarea id="reward-description"></textarea>
             <label for="reward-type">Тип</label><select id="reward-type"><option value="reward">Награда</option><option value="privilege">Привилегия</option></select>
+            <div id="reward-stock-wrap"><label><input id="reward-unlimited" type="checkbox"> Без ограничений</label><label for="reward-stock">Количество физических наград в наличии</label><input id="reward-stock" type="number" min="0" step="1" value="0" required><p class="help">Количество автоматически уменьшается при покупке.</p></div>
             <div id="reward-category-wrap"><label for="reward-category">Категория курса (пусто — для всех)</label><select id="reward-category"><option value="">Все курсы</option><option value="embedded">Embedded</option><option value="game dev">Game dev</option><option value="web">Web</option><option value="primary">Primary</option><option value="python">Python</option><option value="no category">Без категории</option></select></div>
             <button class="button" type="submit">Создать награду</button>
           </form>
           <p id="reward-status" class="status" role="status" aria-live="polite"></p>
+          <div class="panel-head" style="margin-top:18px"><h3>Изменить остаток награды</h3></div>
+          <form id="reward-stock-form">
+            <label for="reward-stock-select">Физическая награда</label><select id="reward-stock-select" required></select>
+            <label><input id="reward-stock-unlimited" type="checkbox"> Без ограничений</label>
+            <label for="reward-stock-update">Новое количество в наличии</label><input id="reward-stock-update" type="number" min="0" step="1" required>
+            <button class="button light" type="submit">Сохранить остаток</button>
+          </form>
+          <p id="reward-stock-status" class="status" role="status" aria-live="polite"></p>
         </section>
 
         <section class="panel">
@@ -302,7 +311,7 @@
       function renderLists() {
         renderList('teacher-list', state.teachers.map(t => ({ title: t.name, detail: `ID ${t.id} · код доступа: ${t.access_code || 'скрыт'}` })), 'Учителей пока нет.');
         renderList('course-list', state.courses.map(c => ({ title: c.name, detail: `${c.category} · курс #${c.id} · групп: ${(c.groups || []).length}` })), 'Курсов пока нет.');
-        renderList('reward-list', state.rewards.map(r => ({ title: r.name, detail: `${r.type} · ${r.price} монет${r.course_category ? ` · ${r.course_category}` : ''}` })), 'Наград пока нет.');
+        renderList('reward-list', state.rewards.map(r => ({ title: r.name, detail: `${r.type} · ${r.price} монет${r.course_category ? ` · ${r.course_category}` : ''}${r.type === 'reward' ? ` · в наличии: ${r.available_quantity ?? '∞'}` : ''}` })), 'Наград пока нет.');
         $('counts').textContent = `${state.teachers.length} учителей · ${state.courses.length} курсов · ${state.groups.length} групп · ${state.rewards.length} наград`;
       }
       function renderAchievements() {
@@ -353,6 +362,13 @@
           state.courses = courses;
           state.groups = courses.flatMap(course => (course.groups || []).map(group => ({ ...group, courseName: course.name })));
           state.rewards = rewards;
+          const physicalRewards = rewards.filter(reward => reward.type === 'reward');
+          fillSelect('reward-stock-select', physicalRewards.map(reward => ({ value: reward.id, label: `${reward.name} — ${reward.available_quantity ?? '∞'} (#${reward.id})` })), 'Нет физических наград');
+          $('reward-stock-form').hidden = physicalRewards.length === 0;
+          const firstStock = physicalRewards[0]?.available_quantity;
+          $('reward-stock-unlimited').checked = firstStock === null || firstStock === undefined;
+          $('reward-stock-update').value = firstStock ?? '';
+          $('reward-stock-update').disabled = $('reward-stock-unlimited').checked;
           state.achievements = achievements;
           refreshSelectors(); renderLists();
           renderAchievements();
@@ -750,13 +766,43 @@
         const group = await request(`/group/id/${groupId}/teachers`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ teacher_ids: teacherIds }) });
         status('assignment-status', `Назначения для «${group.name}» сохранены.`, 'success'); await loadData();
       });
-      $('reward-type').addEventListener('change', () => { $('reward-category-wrap').hidden = $('reward-type').value === 'privilege'; });
+      $('reward-type').addEventListener('change', () => {
+        const privilege = $('reward-type').value === 'privilege';
+        $('reward-category-wrap').hidden = privilege;
+        $('reward-stock-wrap').hidden = privilege;
+        $('reward-stock').required = !privilege && !$('reward-unlimited').checked;
+        $('reward-stock').disabled = privilege || $('reward-unlimited').checked;
+      });
       submitForm('reward-form', 'button', 'reward-status', async () => {
         const type = $('reward-type').value;
-        const payload = { name: $('reward-name').value.trim(), price: Number($('reward-price').value), description: $('reward-description').value.trim() || null, type, course_category: type === 'reward' ? ($('reward-category').value || null) : null };
+        const payload = { name: $('reward-name').value.trim(), price: Number($('reward-price').value), description: $('reward-description').value.trim() || null, type, course_category: type === 'reward' ? ($('reward-category').value || null) : null, available_quantity: type === 'reward' && !$('reward-unlimited').checked ? Number($('reward-stock').value) : null };
         const result = await request('/rewards', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-        $('reward-form').reset(); $('reward-category-wrap').hidden = false;
+        $('reward-form').reset(); $('reward-category-wrap').hidden = false; $('reward-stock-wrap').hidden = false; $('reward-stock').required = true; $('reward-stock').disabled = false;
         status('reward-status', `Награда «${result.reward.name}» создана.`, 'success'); await loadData();
+      });
+      submitForm('reward-stock-form', 'button', 'reward-stock-status', async () => {
+        const rewardId = Number($('reward-stock-select').value);
+        const quantity = $('reward-stock-unlimited').checked ? null : Number($('reward-stock-update').value);
+        await request(`/rewards/${rewardId}/stock`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ available_quantity: quantity }) });
+        status('reward-stock-status', 'Остаток награды обновлён.', 'success');
+        await loadData();
+      });
+      $('reward-stock-select').addEventListener('change', () => {
+        const reward = state.rewards.find(item => item.id === Number($('reward-stock-select').value));
+        if (reward) {
+          $('reward-stock-unlimited').checked = reward.available_quantity === null || reward.available_quantity === undefined;
+          $('reward-stock-update').value = reward.available_quantity ?? '';
+          $('reward-stock-update').disabled = $('reward-stock-unlimited').checked;
+        }
+      });
+      $('reward-unlimited').addEventListener('change', () => {
+        const disabled = $('reward-unlimited').checked || $('reward-type').value === 'privilege';
+        $('reward-stock').disabled = disabled;
+        $('reward-stock').required = !disabled;
+      });
+      $('reward-stock-unlimited').addEventListener('change', () => {
+        $('reward-stock-update').disabled = $('reward-stock-unlimited').checked;
+        $('reward-stock-update').required = !$('reward-stock-unlimited').checked;
       });
       submitForm('achievement-form', 'button', 'achievement-status', async () => {
         const achievement = await request('/achievements', {

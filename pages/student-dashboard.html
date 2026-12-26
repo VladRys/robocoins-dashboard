@@ -554,6 +554,16 @@
         price.textContent = `${reward.price} 🪙`;
         top.append(name, price);
         card.append(top);
+        if (reward.type === 'reward') {
+          const stock = document.createElement('div');
+          stock.className = 'reward-description';
+          stock.textContent = reward.available_quantity === null || reward.available_quantity === undefined
+            ? 'Без ограничений'
+            : reward.available_quantity > 0
+              ? `В наличии: ${reward.available_quantity}`
+              : 'Нет в наличии';
+          card.append(stock);
+        }
         if (reward.description) {
           const description = document.createElement('div');
           description.className = 'reward-description';

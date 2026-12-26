@@ -206,6 +206,13 @@ class DailyTaskRepository:
         assignment.completed_at = completed_at
 
         if is_correct:
+            await self.session.flush()
+            consecutive_correct_days = await self._get_consecutive_correct_days(
+                student_id, assignment.task_date
+            )
+            reward_amount = (
+                0.2 if consecutive_correct_days > 7 else question.reward
+            )
             balance = await self.session.scalar(
                 update(Student)
                 .where(Student.id == student_id)
@@ -213,7 +220,7 @@ class DailyTaskRepository:
                     balance=cast(
                         func.round(
                             cast(Student.balance, Numeric)
-                            + cast(question.reward, Numeric),
+                            + cast(reward_amount, Numeric),
                             1,
                         ),
                         Float,
@@ -227,7 +234,7 @@ class DailyTaskRepository:
                 BalanceTransaction(
                     student_id=student_id,
                     operation="deposit",
-                    amount=question.reward,
+                    amount=reward_amount,
                     reason=[BalanceChangeReasons.ADDITIONAL_TASK_COMPLETED.value],
                 )
             )
@@ -236,14 +243,44 @@ class DailyTaskRepository:
             if student is None:
                 raise StudentNotFoundError
             balance = student.balance
+            reward_amount = 0.0
 
         await self._award_daily_task_achievements(student_id, assignment.task_date)
         return DailyTaskAnswerResponse(
             correct=is_correct,
             completed_at=completed_at,
-            reward=question.reward if is_correct else 0.0,
+            reward=reward_amount,
             balance=balance,
         )
+
+    async def _get_consecutive_correct_days(
+        self,
+        student_id: int,
+        task_date: date,
+    ) -> int:
+        correct_dates = (
+            await self.session.scalars(
+                select(StudentDailyTask.task_date)
+                .where(
+                    StudentDailyTask.student_id == student_id,
+                    StudentDailyTask.completed_at.is_not(None),
+                    StudentDailyTask.correct.is_(True),
+                    StudentDailyTask.task_date <= task_date,
+                )
+                .distinct()
+                .order_by(StudentDailyTask.task_date.desc())
+            )
+        ).all()
+
+        consecutive_days = 0
+        expected_date = task_date
+        for correct_date in correct_dates:
+            if correct_date < expected_date:
+                break
+            if correct_date == expected_date:
+                consecutive_days += 1
+                expected_date -= timedelta(days=1)
+        return consecutive_days
 
     async def _award_daily_task_achievements(
         self,
@@ -276,28 +313,9 @@ class DailyTaskRepository:
                 StudentDailyTask.completed_at.is_not(None),
             )
         )
-        correct_dates = (
-            await self.session.scalars(
-                select(StudentDailyTask.task_date)
-                .where(
-                    StudentDailyTask.student_id == student_id,
-                    StudentDailyTask.completed_at.is_not(None),
-                    StudentDailyTask.correct.is_(True),
-                    StudentDailyTask.task_date <= task_date,
-                )
-                .distinct()
-                .order_by(StudentDailyTask.task_date.desc())
-            )
-        ).all()
-
-        consecutive_correct_days = 0
-        expected_date = task_date
-        for correct_date in correct_dates:
-            if correct_date < expected_date:
-                break
-            if correct_date == expected_date:
-                consecutive_correct_days += 1
-                expected_date -= timedelta(days=1)
+        consecutive_correct_days = await self._get_consecutive_correct_days(
+            student_id, task_date
+        )
 
         earned_metrics: dict[str, int] = {
             AchievementCategory.DAILY_TASK_STREAK.value: consecutive_correct_days,

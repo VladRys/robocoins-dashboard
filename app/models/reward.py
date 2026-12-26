@@ -1,4 +1,6 @@
-from sqlalchemy import CheckConstraint, Enum as SqlEnum, Integer, String, ForeignKey
+from datetime import datetime
+
+from sqlalchemy import CheckConstraint, DateTime, Enum as SqlEnum, Integer, String, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from app.core.database import Base
@@ -11,10 +13,16 @@ class Reward(Base):
             "(type = 'privilege' AND course_category IS NULL) OR type = 'reward'",
             name="ck_rewards_type_course_category",
         ),
+        CheckConstraint(
+            "available_quantity IS NULL OR available_quantity >= 0",
+            name="ck_rewards_available_quantity_nonnegative",
+        ),
     )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String, nullable=False)
     price: Mapped[int] = mapped_column(Integer, nullable=False)
+    # NULL means unlimited. Admins set a number for physical reward stock.
+    available_quantity: Mapped[int | None] = mapped_column(Integer, nullable=True)
     description: Mapped[str | None] = mapped_column(String, nullable=True)
     type: Mapped[RewardType] = mapped_column(
         SqlEnum(
@@ -55,4 +63,9 @@ class StudentPurchasedReward(Base):
         ),
         nullable=False,
         default=PurchasedRewardStatus.PURCHASED,
+    )
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    activated_by_teacher_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

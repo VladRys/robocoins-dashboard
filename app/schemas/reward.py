@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from app.core.enums import CourseCategory, PurchasedRewardStatus, RewardType
@@ -9,6 +11,7 @@ class RewardResponse(BaseModel):
     id: int
     name: str
     price: int
+    available_quantity: int | None = None
     description: str | None
     type: RewardType
     course_category: CourseCategory | None
@@ -19,11 +22,26 @@ class CreateRewardRequest(BaseModel):
     description: str | None = None
     type: RewardType
     course_category: CourseCategory | None = None
+    available_quantity: int | None = None
 
     @model_validator(mode="after")
     def validate_type_course(self):
         if self.type == RewardType.PRIVILEGE and self.course_category is not None:
             raise ValueError("Privileges are available for all courses and cannot be assigned to one category")
+        if self.available_quantity is not None and self.available_quantity < 0:
+            raise ValueError("Available quantity cannot be negative")
+        if self.type == RewardType.PRIVILEGE and self.available_quantity is not None:
+            raise ValueError("Privileges cannot have limited stock")
+        return self
+
+
+class RewardStockUpdateRequest(BaseModel):
+    available_quantity: int | None
+
+    @model_validator(mode="after")
+    def validate_quantity(self):
+        if self.available_quantity is not None and self.available_quantity < 0:
+            raise ValueError("Available quantity cannot be negative")
         return self
 
 class RewardCreationResponse(APIResponse):
@@ -47,7 +65,13 @@ class StudentPurchasedRewardResponse(BaseModel):
     reward_name: str
     price: int
     status: PurchasedRewardStatus
+    activated_at: datetime | None = None
+    expires_at: datetime | None = None
     
 class RewardBuyRequest(BaseModel):
     reward_id: int
     student_id: int
+
+class RewardActivationResponse(APIResponse):
+    reward: StudentPurchasedRewardResponse
+    message: str

@@ -22,6 +22,9 @@ class RewardService:
 
     async def create_reward(self, reward: Reward) -> Reward:
         return await self.repository.create_reward(reward)
+
+    async def update_reward_stock(self, reward_id: int, quantity: int | None) -> Reward | None:
+        return await self.repository.update_reward_stock(reward_id, quantity)
     
     async def remove_reward(self, reward_id: int):
         await self.repository.remove_reward(reward_id)
@@ -92,6 +95,12 @@ class RewardService:
         if user.balance < reward.price:
             return False
 
+        # Physical rewards have a finite stock count when configured. The
+        # conditional update makes the last item safe against concurrent buys.
+        if reward.type == RewardType.REWARD:
+            if not await self.repository.decrement_reward_stock(reward.id):
+                return False
+
         await balance_service.change_balance(
             student_id=user.id,
             change=BalanceChangeRequest(
@@ -106,3 +115,6 @@ class RewardService:
         
         await self.repository.record_reward_purchase(user.id, reward.id, status=status)
         return True
+
+    async def activate_student_reward(self, student_reward_id: int, teacher_id: int) -> StudentPurchasedReward | None:
+        return await self.repository.activate_student_reward(student_reward_id, teacher_id)

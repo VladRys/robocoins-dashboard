@@ -83,7 +83,7 @@ class AuthorizationAction(StrEnum):
     TEACHER_AND_ADMIN_OPERATION = "teacher_and_admin_operation"
     CHANGE_STUDENT_GOAL = "change_student_goal"
     VIEW_STUDENT_ACHIEVEMENTS_PROGRESS = "view_student_achievements_progress"
-
+    ACTIVATE_REWARD = "activate_reward"
 
 class CourseCategory(StrEnum):
     EMBEDDED = "embedded"
@@ -154,3 +154,5 @@ class AchievementCategory(StrEnum):
 class PurchasedRewardStatus(StrEnum):
     PURCHASED = "purchased"
     WAITING_FOR_ACTIVATION = "waiting_for_activation"
+    ACTIVATED = "activated"
+    EXPIRED = "expired"

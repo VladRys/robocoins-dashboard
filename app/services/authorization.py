@@ -109,6 +109,10 @@ class AuthorizationService:
                 RolePolicy(UserRole.ADMIN),
                 TeacherStudentGroupPolicy(student_service),
                 OwnStudentResourcePolicy()
+            ),
+            AuthorizationAction.ACTIVATE_REWARD: AnyPolicy(
+                TeacherStudentGroupPolicy(student_service),
+                RolePolicy(UserRole.ADMIN)
             )
         }
 
