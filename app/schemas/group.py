@@ -29,6 +29,7 @@ class GroupResponse(APIResponse):
     id: int
     name: str
     course_id: int
+    group_monthly_goal: int | None = None
     students: list[StudentProfileResponse] = Field(
         default_factory=list,
         description="Students in the group",
@@ -45,8 +46,24 @@ class CourseGroupResponse(APIResponse):
     id: int
     name: str
     course_id: int
+    group_monthly_goal: int | None = None
     students_count: int = 0
     teacher_ids: list[int] = Field(
         default_factory=list,
         description="User IDs of the group's teachers",
+    )
+
+class GroupMonthlyGoalUpdateRequest(BaseModel):
+    monthly_goal: int | None = Field(
+        default=None,
+        gt=0,
+        description="The new monthly goal, or null to generate it from the group's earning pace",
+    )
+
+class GroupMonthlyGoalUpdateResponse(APIResponse):
+    model_config = ConfigDict(from_attributes=True)
+    group_id: int
+    monthly_goal: int | None = Field(
+        default=None,
+        description="The updated monthly goal for the group, or None if not set",
     )

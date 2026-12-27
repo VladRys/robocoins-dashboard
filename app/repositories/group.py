@@ -1,10 +1,13 @@
-from sqlalchemy import select
+from datetime import datetime
+
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.group import Group
+from app.models.group import Group, student_groups
 from app.models.student import Student
 from app.models.teacher import Teacher
+from app.models.transaction import BalanceTransaction
 from app.schemas.group import GroupCreateRequest
 
 class GroupRepository:
@@ -171,3 +174,34 @@ class GroupRepository:
             .where(Group.name == name)
         )
         return result.scalar_one_or_none()
+
+    async def update_group_monthly_goal(self, group_id: int, monthly_goal: int | None) -> Group | None:
+        """Update the monthly goal for a specific group."""
+        group = await self.get_group_by_id(group_id)
+        if group is None:
+            return None
+
+        group.group_monthly_goal = monthly_goal
+        await self.session.commit()
+        return await self.get_group_by_id(group_id)
+
+    async def get_group_earned_coins_between(
+        self,
+        group_id: int,
+        start: datetime,
+        end: datetime,
+    ) -> float:
+        """Return non-cancelled deposits earned by current group students in a period."""
+        result = await self.session.scalar(
+            select(func.coalesce(func.sum(BalanceTransaction.amount), 0))
+            .select_from(BalanceTransaction)
+            .join(student_groups, student_groups.c.student_id == BalanceTransaction.student_id)
+            .where(
+                student_groups.c.group_id == group_id,
+                BalanceTransaction.operation == "deposit",
+                BalanceTransaction.cancelled_at.is_(None),
+                BalanceTransaction.created_at >= start,
+                BalanceTransaction.created_at < end,
+            )
+        )
+        return float(result or 0)

@@ -84,6 +84,7 @@ class AuthorizationAction(StrEnum):
     CHANGE_STUDENT_GOAL = "change_student_goal"
     VIEW_STUDENT_ACHIEVEMENTS_PROGRESS = "view_student_achievements_progress"
     ACTIVATE_REWARD = "activate_reward"
+    UPDATE_GROUP_MONTHLY_GOAL = "update_group_monthly_goal"
 
 class CourseCategory(StrEnum):
     EMBEDDED = "embedded"

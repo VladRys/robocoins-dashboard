@@ -53,3 +53,4 @@ class Group(Base):
         back_populates="groups_as_second_teacher",
         foreign_keys=[teacher_2_id],
     )
+    group_monthly_goal: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -40,6 +40,7 @@ async def get_teacher_groups_by_course(
             id=group.id,
             name=group.name,
             course_id=group.course_id,
+            group_monthly_goal=group.group_monthly_goal,
             students_count=len(group.students),
             teacher_ids=[
                 teacher_id
@@ -65,6 +66,7 @@ async def get_teacher_groups(
             id=group.id,
             name=group.name,
             course_id=group.course_id,
+            group_monthly_goal=group.group_monthly_goal,
             students_count=len(group.students),
             teacher_ids=[
                 teacher_id

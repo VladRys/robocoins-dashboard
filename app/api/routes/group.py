@@ -1,3 +1,5 @@
+from copy import error
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.dependencies import (
@@ -16,6 +18,8 @@ from app.schemas.group import (
     GroupCreateRequest,
     GroupResponse,
     GroupStudentAssignmentRequest,
+    GroupMonthlyGoalUpdateRequest,
+    GroupMonthlyGoalUpdateResponse
 )
 from app.schemas.student import StudentProfileResponse
 from app.schemas.balance import (
@@ -39,6 +43,7 @@ def _group_response(group: Group) -> GroupResponse:
         id=group.id,
         name=group.name,
         course_id=group.course_id,
+        group_monthly_goal=group.group_monthly_goal,
         students=[StudentProfileResponse.model_validate(student) for student in group.students],
         students_count=len(group.students),
         teacher_ids=[
@@ -161,7 +166,7 @@ async def assign_group_teachers(
 
     if group is None:
         raise HTTPException(status_code=404, detail=HttpErrorMessage.GROUP_NOT_FOUND)
-    
+
     return _group_response(group)
 
 
@@ -219,3 +224,47 @@ async def remove_group_student(
     if group is None:
         raise HTTPException(status_code=404, detail=HttpErrorMessage.GROUP_NOT_FOUND)
     return _group_response(group)
+
+@group_router.patch(
+    "/id/{group_id}/monthly-goal",
+    response_model=GroupMonthlyGoalUpdateResponse,
+)
+async def update_group_monthly_goal(
+    group_id: int,
+    request: GroupMonthlyGoalUpdateRequest,
+    service: GroupService = Depends(get_group_service),
+    user: User = Depends(get_authenticated_teacher),
+    authorization: AuthorizationService = Depends(get_authorization_service),
+):
+    if not await authorization.is_allowed(
+        AuthorizationAction.UPDATE_GROUP_MONTHLY_GOAL,
+        user,
+        group_id,
+    ):
+        raise HTTPException(status_code=403, detail="You cannot update this group's monthly goal")
+
+    try:
+        if request.monthly_goal is None:
+            monthly_goal = await service.generate_group_monthly_goal(group_id)
+        else:
+            monthly_goal_group = await service.update_group_monthly_goal(
+                group_id,
+                request.monthly_goal,
+            )
+            if monthly_goal_group is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=HttpErrorMessage.GROUP_NOT_FOUND,
+                )
+            monthly_goal = monthly_goal_group.group_monthly_goal
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=validation_error_message(error, HttpErrorMessage.GROUP_NOT_FOUND),
+        ) from error
+
+    return GroupMonthlyGoalUpdateResponse(
+        group_id=group_id,
+        monthly_goal=monthly_goal,
+    )

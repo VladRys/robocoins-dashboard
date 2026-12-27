@@ -113,6 +113,10 @@ class AuthorizationService:
             AuthorizationAction.ACTIVATE_REWARD: AnyPolicy(
                 TeacherStudentGroupPolicy(student_service),
                 RolePolicy(UserRole.ADMIN)
+            ),
+            AuthorizationAction.UPDATE_GROUP_MONTHLY_GOAL: AnyPolicy(
+                RolePolicy(UserRole.ADMIN),
+                TeacherAssignedGroupPolicy(group_service),
             )
         }
 

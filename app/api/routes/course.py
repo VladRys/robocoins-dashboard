@@ -20,6 +20,7 @@ def _course_response(course) -> CourseResponse:
             id=group.id,
             name=group.name,
             course_id=group.course_id,
+            group_monthly_goal=group.group_monthly_goal,
             students=[
                 StudentProfileResponse.model_validate(student)
                 for student in group.students
